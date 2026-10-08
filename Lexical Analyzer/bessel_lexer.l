@@ -17,14 +17,14 @@ int string_col;
 int string_overflow; 
 
 //append one char to string_buf,is string is long and exceeds max size, give error. 
-#define STR_PUT(c) do {                                                     
-		if (string_pos <(int)sizeof(string_buf) - 1) {                     
-			string_buf[string_pos++] =(c);                                 
-		} else if(!string_overflow) {                                      
-			fprintf(stderr, "Lexical error at line %d, col %d: string literal too long (max %d characters)\n",line_num, string_col, (int)sizeof(string_buf)- 1);     
-			error_count++;                                                  
-			string_overflow = 1;                                            
-		}                                                                   
+#define STR_PUT(c) do {               \                                      
+		if (string_pos <(int)sizeof(string_buf) - 1) {                 \    
+			string_buf[string_pos++] =(c);                              \   
+		} else if(!string_overflow) {                                     \ 
+			fprintf(stderr, "Lexical error at line %d, col %d: string literal too long (max %d characters)\n",line_num, string_col, (int)sizeof(string_buf)- 1);     \
+			error_count++;                            \                      
+			string_overflow = 1;                       \                     
+		}                                              \                     
 	}while(0)
 
 // include parser header when connecting lexer to bison
@@ -260,10 +260,10 @@ void print_token(int tok, const char *lexeme, int line, int col) {
 /* in parser mode just replace the below macro with the given line - 
       #define TOKEN(t)  do { UPD_COL(); return (t); } while (0)
    so that it just returns token to parser without printing them*/
-#define TOKEN(t)  do {                                  
-		print_token((t), yytext, line_num, col_num);    
-		UPD_COL();                                      
-		return (t);                                     
+#define TOKEN(t)  do {                                 \ 
+		print_token((t), yytext, line_num, col_num);   \ 
+		UPD_COL();                                     \ 
+		return (t);                                    \ 
 	} while (0)
 %}
 
@@ -518,6 +518,8 @@ NUMCHAR  ({DIGIT}|{LETTER}|".")
 	error_count++;
 	UPD_COL();
 }
+
+%%
 
 int main(int argc, char **argv){
 	if (argc < 2) {
