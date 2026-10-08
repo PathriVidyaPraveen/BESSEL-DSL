@@ -108,6 +108,104 @@ typedef union {
 YYSTYPE yylval;
 
 
+const char *tok_to_str(int tok) {
+	switch (tok) {
+		case TOK_INT:   return "K_INT";
+		case TOK_REAL:  return "K_REAL";
+		case TOK_COMPLEX: return "K_COMPLEX";
+		case TOK_BOOL:   return "K_BOOL";
+
+		case TOK_FIELD:   return "K_FIELD";
+		case TOK_DOMAIN:  return "K_DOMAIN";
+		case TOK_STEP:    return "K_STEP";
+		case TOK_EQUATION: return "K_EQUATION";
+		case TOK_INITIAL:    return "K_INITIAL";
+		case TOK_BOUNDARY: return "K_BOUNDARY";
+		case TOK_EVOLVE:   return "K_EVOLVE";
+		case TOK_OPERATOR:  return "K_OPERATOR";
+		case TOK_OBSERVABLE: return "K_OBSERVABLE";
+		case TOK_SYMMETRY:  return "K_SYMMETRY";
+
+		case TOK_TDSE:  return "K_TDSE";
+		case TOK_TISE:  return "K_TISE";
+		case TOK_GPE:  return "K_GPE";
+
+		case TOK_IF:    return "K_IF";
+		case TOK_ELSE:  return "K_ELSE";
+		case TOK_FOR:   return "K_FOR";
+		case TOK_WHILE:   return "K_WHILE";
+		case TOK_DO:     return "K_DO";
+		case TOK_RETURN:  return "K_RETURN";
+
+		case TOK_PERIODIC:  return "K_PERIODIC";
+		case TOK_DIRICHLET: return "K_DIRICHLET";
+		case TOK_ABSORBING: return "K_ABSORBING";
+
+		case TOK_FROM: return "K_FROM";
+		case TOK_TO:  return "K_TO";
+
+		case TOK_KINETIC:  return "K_KINETIC";
+		case TOK_POTENTIAL:  return "K_POTENTIAL";
+		case TOK_MOMENTUM:  return "K_MOMENTUM";
+		case TOK_POSITION:  return "K_POSITION";
+		case TOK_SIGMA_X: return "K_SIGMA_X";
+		case TOK_SIGMA_Y:  return "K_SIGMA_Y";
+		case TOK_SIGMA_Z:  return "K_SIGMA_Z";
+		case TOK_LAPLACIAN: return "K_LAPLACIAN";
+		case TOK_GRADIENT:  return "K_GRADIENT";
+		case TOK_DDT:     return "K_DDT";
+		case TOK_INTEGRATE:   return "K_INTEGRATE";
+		case TOK_COMMUTATOR:  return "K_COMMUTATOR";
+		case TOK_EXPECTATION: return "K_EXPECTATION";
+
+		case TOK_EVEN:      return "K_EVEN";
+		case TOK_ODD:   return "K_ODD";
+
+		case TOK_TRUE:   return "BOOL_TRUE";
+		case TOK_FALSE:  return "BOOL_FALSE";
+
+		//math functions 
+		case TOK_ABS:  return "FUNC_ABS";
+		case TOK_MIN:  return "FUNC_MIN";
+		case TOK_MAX:  return "FUNC_MAX";
+		case TOK_FLOOR: return "FUNC_FLOOR";
+		case TOK_CEIL: return "FUNC_CEIL";
+		case TOK_SQRT: return "FUNC_SQRT";
+		case TOK_POW:  return "FUNC_POW";
+		case TOK_EXP:  return "FUNC_EXP";
+		case TOK_LOG:   return "FUNC_LOG";
+		case TOK_LOG10: return "FUNC_LOG10";
+		case TOK_SIN:  return "FUNC_SIN";
+		case TOK_COS:  return "FUNC_COS";
+		case TOK_TAN:  return "FUNC_TAN";
+		case TOK_ASIN: return "FUNC_ASIN";
+		case TOK_ACOS: return "FUNC_ACOS";
+		case TOK_ATAN: return "FUNC_ATAN";
+		case TOK_ATAN2: return "FUNC_ATAN2";
+		case TOK_SINH:  return "FUNC_SINH";
+		case TOK_COSH: return "FUNC_COSH";
+		case TOK_TANH: return "FUNC_TANH";
+		case TOK_IMAG: return "FUNC_IMAG";
+		case TOK_ARG:  return "FUNC_ARG";
+		case TOK_CONJ: return "FUNC_CONJ";
+
+		case TOK_PRINT:  return "KW_PRINT";
+
+		// constants 
+		case TOK_PI:             return "CONST_PI";
+		case TOK_EULER_CONSTANT:   return "CONST_EULER";
+		case TOK_SQRT_2:        return "CONST_SQRT_2";
+		case TOK_PLANCK_CONSTANT:    return "CONST_PLANCK";
+		case TOK_REDUCED_PLANCK_CONSTANT:  return "CONST_HBAR";
+		case TOK_SPEED_OF_LIGHT:    return "CONST_C";
+		case TOK_BOLTZMANN_CONSTANT:  return "CONST_KB";
+		case TOK_ELEMENTARY_CHARGE:  return "CONST_E_CHARGE";
+		case TOK_ELECTRON_MASS:   return "CONST_ME";
+		case TOK_PROTON_MASS:    return "CONST_MP";
+		case TOK_NEUTRON_MASS:   return "CONST_MN";
+		case TOK_VACUUM_PERMITTIVITY:  return "CONST_EPS0";
+		case TOK_VACUUM_PERMEABILITY: return "CONST_MU0";
+		case TOK_AVOGADRO_CONSTANT: return "CONST_NA";
 
 
 
@@ -122,6 +220,15 @@ YYSTYPE yylval;
 
 
 
+		case TOK_EOF_TOKEN: return "EOF";
+		case TOK_UNKNOWN:   return "UNKNOWN";
+		default:        return "???";
+	}
+}
+
+void print_token(int tok, const char *lexeme, int line, int col) {
+	printf("Line %-4d Col %-4d  %-28s  %s\n", line, col, tok_to_str(tok), lexeme);
+}
 
 
 
