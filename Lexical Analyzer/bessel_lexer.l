@@ -207,18 +207,45 @@ const char *tok_to_str(int tok) {
 		case TOK_VACUUM_PERMEABILITY: return "CONST_MU0";
 		case TOK_AVOGADRO_CONSTANT: return "CONST_NA";
 
+				case TOK_INT_LIT:  return "INT_LIT";
+		case TOK_REAL_LIT:   return "REAL_LIT";
+		case TOK_STRING_LIT: return "STRING_LIT";
 
+		case TOK_IDENTIFIER: return "IDENTIFIER";
 
+		case TOK_PLUS:  return "OP_PLUS";
+		case TOK_MINUS:  return "OP_MINUS";
+		case TOK_STAR:   return "OP_STAR";
+		case TOK_SLASH:  return "OP_SLASH";
+		case TOK_PERCENT: return "OP_PERCENT";
+		case TOK_CARET:  return "OP_CARET";
 
+		case TOK_EQ:  return "OP_EQ";
+		case TOK_NEQ: return "OP_NEQ";
+		case TOK_LT:  return "OP_LT";
+		case TOK_GT:  return "OP_GT";
+		case TOK_LEQ: return "OP_LEQ";
+		case TOK_GEQ: return "OP_GEQ";
 
+		case TOK_AND: return "OP_AND";
+		case TOK_OR:   return "OP_OR";
+		case TOK_NOT:  return "OP_NOT";
 
+		case TOK_ASSIGN:      return "OP_ASSIGN";
+		case TOK_PLUS_ASSIGN:  return "OP_PLUS_ASSIGN";
+		case TOK_MINUS_ASSIGN: return "OP_MINUS_ASSIGN";
+		case TOK_STAR_ASSIGN:  return "OP_STAR_ASSIGN";
+		case TOK_SLASH_ASSIGN: return "OP_SLASH_ASSIGN";
 
-
-
-
-
-
-
+		case TOK_LPAREN:  return "LPAREN";
+		case TOK_RPAREN:  return "RPAREN";
+		case TOK_LBRACKET: return "LBRACKET";
+		case TOK_RBRACKET: return "RBRACKET";
+		case TOK_LBRACE:  return "LBRACE";
+		case TOK_RBRACE: return "RBRACE";
+		case TOK_SEMICOLON: return "SEMICOLON";
+		case TOK_COMMA: return "COMMA";
+		case TOK_COLON: return "COLON";
 
 		case TOK_EOF_TOKEN: return "EOF";
 		case TOK_UNKNOWN:   return "UNKNOWN";
@@ -402,105 +429,6 @@ NUMCHAR  ({DIGIT}|{LETTER}|".")
 "VACUUM_PERMEABILITY"   { TOKEN(TOK_VACUUM_PERMEABILITY); }
 "AVOGADRO_CONSTANT"    { TOKEN(TOK_AVOGADRO_CONSTANT); }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 {REAL_A} |
 {REAL_B} |
 {REAL_C} {
@@ -548,71 +476,48 @@ NUMCHAR  ({DIGIT}|{LETTER}|".")
 	error_count++;
 	UPD_COL();
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+{ID}	{yylval.sval = strdup(yytext); 
+			TOKEN(TOK_IDENTIFIER); }
+
+"=="	{TOKEN(TOK_EQ);}
+"!="	{TOKEN(TOK_NEQ);}
+"<="	{TOKEN(TOK_LEQ);}
+">="	{TOKEN(TOK_GEQ);}
+"&&"	{TOKEN(TOK_AND);}
+"||"	{TOKEN(TOK_OR);}
+"+="	{TOKEN(TOK_PLUS_ASSIGN);}
+"-="	{TOKEN(TOK_MINUS_ASSIGN); }
+"*="	{TOKEN(TOK_STAR_ASSIGN); }
+"/="	{ TOKEN(TOK_SLASH_ASSIGN);}
+
+"+"	{TOKEN(TOK_PLUS); }
+"-"	{TOKEN(TOK_MINUS); }
+"*"	{TOKEN(TOK_STAR);}
+"/"	{TOKEN(TOK_SLASH); }
+"%"	{TOKEN(TOK_PERCENT); }
+"^"	{TOKEN(TOK_CARET);}
+"<"	{TOKEN(TOK_LT); }
+">"	{TOKEN(TOK_GT);}
+"!"	{TOKEN(TOK_NOT); }
+"="	{TOKEN(TOK_ASSIGN);}
+
+"("	{TOKEN(TOK_LPAREN); }
+")"	{TOKEN(TOK_RPAREN);}
+"["	{TOKEN(TOK_LBRACKET);}
+"]"	{TOKEN(TOK_RBRACKET); }
+"{"	{TOKEN(TOK_LBRACE);}
+"}"	{TOKEN(TOK_RBRACE); }
+";"	{TOKEN(TOK_SEMICOLON);}
+","	{TOKEN(TOK_COMMA); }
+":"	{TOKEN(TOK_COLON);}
+
+.           {
+	fprintf(stderr, "Lexical error at line %d, col %d: "
+	                "unexpected character '%s' (0x%02X)\n",
+	        line_num, col_num, yytext, (unsigned char)yytext[0]);
+	error_count++;
+	UPD_COL();
+}
 
 int main(int argc, char **argv){
 	if (argc < 2) {
