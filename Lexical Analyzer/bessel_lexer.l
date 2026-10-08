@@ -1,41 +1,35 @@
+%{
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <errno.h> 
 
+int line_num = 1;
+int col_num = 1;
+int error_count = 0;
 
+#define UPD_COL() (col_num += yyleng)
 
+char string_buf[4096];
+int string_pos;
+int string_col; 
+int string_overflow; 
 
+//append one char to string_buf,is string is long and exceeds max size, give error. 
+#define STR_PUT(c) do {                                                     
+		if (string_pos <(int)sizeof(string_buf) - 1) {                     
+			string_buf[string_pos++] =(c);                                 
+		} else if(!string_overflow) {                                      
+			fprintf(stderr, "Lexical error at line %d, col %d: string literal too long (max %d characters)\n",line_num, string_col, (int)sizeof(string_buf)- 1);     
+			error_count++;                                                  
+			string_overflow = 1;                                            
+		}                                                                   
+	}while(0)
 
+// include parser header when connecting lexer to bison
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// #include "bessel_parser.tab.h"
 
 
 //token types- we are starting from 256 to avoid any clashes with ASCII char codes.
@@ -112,3 +106,480 @@ typedef union {
 	char *sval;
 }YYSTYPE;
 YYSTYPE yylval;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* in parser mode just replace the below macro with the given line - 
+      #define TOKEN(t)  do { UPD_COL(); return (t); } while (0)
+   so that it just returns token to parser without printing them*/
+#define TOKEN(t)  do {                                  
+		print_token((t), yytext, line_num, col_num);    
+		UPD_COL();                                      
+		return (t);                                     
+	} while (0)
+%}
+
+%option noyywrap
+%option noinput
+%option nounput
+
+%x COMMENT
+%x STRING_STATE
+
+DIGIT [0-9]
+LETTER [a-zA-Z_]
+ID {LETTER}({LETTER}|{DIGIT})*
+INT_LIT {DIGIT}+
+REAL_A  {DIGIT}+"."{DIGIT}*([eE][+-]?{DIGIT}+)?
+REAL_B  "."{DIGIT}+([eE][+-]?{DIGIT}+)?
+REAL_C  {DIGIT}+[eE][+-]?{DIGIT}+
+NUMBER  ({REAL_A}|{REAL_B}|{REAL_C}|{INT_LIT})
+NUMCHAR  ({DIGIT}|{LETTER}|".")
+%%
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int main(int argc, char **argv){
+	if (argc < 2) {
+		fprintf(stderr, "Usage: %s <input.bessel>\n",argv[0]);
+		return 1;
+	}
+	yyin = fopen(argv[1], "r");
+	if (!yyin) {
+		fprintf(stderr, "Error: cannot open file '%s'\n",argv[1]);
+		return 1;
+	}
+	printf("Tokenising: %s\n", argv[1]);
+	printf("%-9s %-8s %-28s  %s\n", "Line", "Col", "Token", "Lexeme");
+	printf("\n");
+	while (yylex() != 0);
+	printf("Lexical analysis complete.  Lines: %d  Errors: %d\n",line_num, error_count);
+	fclose(yyin);
+	return (error_count > 0) ? 1 : 0;
+}
