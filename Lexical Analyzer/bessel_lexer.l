@@ -432,6 +432,203 @@ NUMBER  ({REAL_A}|{REAL_B}|{REAL_C}|{INT_LIT})
 NUMCHAR  ({DIGIT}|{LETTER}|".")
 %%
 
+[ \t]+    { UPD_COL();}
+\n       { line_num++; col_num = 1;}
+\r      { }
+
+"//".*    { UPD_COL();}
+
+"/*"      { UPD_COL(); BEGIN(COMMENT);}
+<COMMENT>"*/"   { UPD_COL(); BEGIN(INITIAL); }
+<COMMENT>\n   { line_num++; col_num = 1; }
+<COMMENT>.     { UPD_COL(); }
+<COMMENT><<EOF>> {
+	fprintf(stderr, "Error: unterminated comment at line %d\n", line_num);
+	error_count++; 
+  BEGIN(INITIAL);
+	return 0;
+}
+
+
+\"     { string_col = col_num; UPD_COL(); string_pos = 0; string_overflow = 0; BEGIN(STRING_STATE); }
+
+<STRING_STATE>\" {
+	UPD_COL();
+	string_buf[string_pos] = '\0';
+	yylval.sval = strdup(string_buf);
+	BEGIN(INITIAL);
+	print_token(TOK_STRING_LIT, string_buf, line_num, string_col);
+	return TOK_STRING_LIT;
+}
+
+<STRING_STATE>\\n { UPD_COL(); STR_PUT('\n');}
+<STRING_STATE>\\t { UPD_COL(); STR_PUT('\t');}
+<STRING_STATE>\\\\ { UPD_COL(); STR_PUT('\\');}
+<STRING_STATE>\\\"  { UPD_COL(); STR_PUT('"');}
+<STRING_STATE>\n {
+	fprintf(stderr, "Error: unterminated string at line %d\n", line_num);
+	error_count++;
+	line_num++; col_num = 1;
+	BEGIN(INITIAL);
+}
+<STRING_STATE><<EOF>> {
+	fprintf(stderr, "Error: unterminated string at EOF (line %d)\n", line_num);
+	error_count++;
+	BEGIN(INITIAL);
+
+	return 0;
+}
+<STRING_STATE>.     { UPD_COL(); STR_PUT(yytext[0]); }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+{REAL_A} |
+{REAL_B} |
+{REAL_C} {
+	/* strtod is used here and didn't use atof, because only strtod will set
+	   errno = ERANGE when the value does not fit in a double and some overflow happens. */
+	errno = 0;
+
+	yylval.fval =strtod(yytext, NULL);
+	if (errno == ERANGE) {
+		fprintf(stderr, "Lexical error at line %d, col %d: "
+		                "real literal out of range '%s'\n",
+		        line_num, col_num, yytext);
+		error_count++;
+		UPD_COL();
+	} 
+	else {
+		TOKEN(TOK_REAL_LIT);
+	}
+}
+
+{INT_LIT} {
+	/* strtoll sets errno = ERANGE when the value won't fit in 64 bits */
+	errno = 0;
+	yylval.ival = strtoll(yytext, NULL, 10);
+	if (errno ==ERANGE) {
+		fprintf(stderr, "Lexical error at line %d, col %d: "
+		                "integer literal out of range '%s'\n",
+		        line_num, col_num, yytext);
+		error_count++;
+		UPD_COL();
+	} 
+	else {
+		TOKEN(TOK_INT_LIT);
+	}
+}
+
+{NUMBER}[eE][+-] |
+{NUMBER}{NUMCHAR}+ {
+	/* Malformed number, cases :
+	   1. exponent with some sign but no digits after that ex: 1e+, 1e-, 1.2e+, .5e-, this sign is taken into malformed number and it won't give extra + or - token
+	   2. a valid number immediately followed by more digits, letters or dots, ex: 12abc, 1e, 1.2e, .5e, 1..2, 1.2.3, 1e+5x, ... 
+		this we should keep after the valid number rules because when equal-length match occurs, flex will pick earlier rule, then valid literal will be taken. */
+	fprintf(stderr, "Lexical error at line %d, col %d: malformed number '%s'\n",
+	        line_num, col_num, yytext);
+	error_count++;
+	UPD_COL();
+}
+
+
 
 
 
