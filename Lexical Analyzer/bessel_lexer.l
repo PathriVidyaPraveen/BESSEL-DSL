@@ -307,6 +307,101 @@ NUMCHAR  ({DIGIT}|{LETTER}|".")
 <STRING_STATE>.     { UPD_COL(); STR_PUT(yytext[0]); }
 
 
+"int"     { TOKEN(TOK_INT); }
+"real"     { TOKEN(TOK_REAL); }
+"complex"   { TOKEN(TOK_COMPLEX); }
+"bool"    { TOKEN(TOK_BOOL); }
+
+"field"   { TOKEN(TOK_FIELD); }
+"domain"   { TOKEN(TOK_DOMAIN); }
+"step"    { TOKEN(TOK_STEP); }
+"equation"  { TOKEN(TOK_EQUATION); }
+"initial" { TOKEN(TOK_INITIAL); }
+"boundary"  { TOKEN(TOK_BOUNDARY); }
+"evolve"  { TOKEN(TOK_EVOLVE); }
+"operator"  { TOKEN(TOK_OPERATOR); }
+"observable" { TOKEN(TOK_OBSERVABLE); }
+"symmetry"  { TOKEN(TOK_SYMMETRY); }
+
+"TDSE"     { TOKEN(TOK_TDSE); }
+"TISE"    { TOKEN(TOK_TISE); }
+"GPE"   { TOKEN(TOK_GPE); }
+
+"if"     { TOKEN(TOK_IF); }
+"else"   { TOKEN(TOK_ELSE); }
+"for"    { TOKEN(TOK_FOR); }
+"while"   { TOKEN(TOK_WHILE); }
+"do"   { TOKEN(TOK_DO); }
+"return"  { TOKEN(TOK_RETURN); }
+
+"periodic"  { TOKEN(TOK_PERIODIC); }
+"dirichlet"  { TOKEN(TOK_DIRICHLET); }
+"absorbing"  { TOKEN(TOK_ABSORBING); }
+
+"from"   { TOKEN(TOK_FROM); }
+"to"  { TOKEN(TOK_TO); }
+
+"kinetic"    { TOKEN(TOK_KINETIC); }
+"potential"   { TOKEN(TOK_POTENTIAL); }
+"momentum"  { TOKEN(TOK_MOMENTUM); }
+"position"  { TOKEN(TOK_POSITION); }
+"sigma_x"   { TOKEN(TOK_SIGMA_X); }
+"sigma_y"   { TOKEN(TOK_SIGMA_Y); }
+"sigma_z"  { TOKEN(TOK_SIGMA_Z); }
+"laplacian"  { TOKEN(TOK_LAPLACIAN); }
+"gradient"   { TOKEN(TOK_GRADIENT); }
+"ddt"    { TOKEN(TOK_DDT); }
+"integrate" { TOKEN(TOK_INTEGRATE); }
+"commutator" { TOKEN(TOK_COMMUTATOR); }
+"expectation" { TOKEN(TOK_EXPECTATION); }
+
+"even"  { TOKEN(TOK_EVEN); }
+"odd"   { TOKEN(TOK_ODD); }
+
+"true"  { TOKEN(TOK_TRUE); }
+"false"  { TOKEN(TOK_FALSE); }
+
+"abs"   { TOKEN(TOK_ABS); }
+"min"   { TOKEN(TOK_MIN); }
+"max"   { TOKEN(TOK_MAX); }
+"floor"   { TOKEN(TOK_FLOOR); }
+"ceil"  { TOKEN(TOK_CEIL); }
+"sqrt"   { TOKEN(TOK_SQRT); }
+"pow"   { TOKEN(TOK_POW); }
+"exp"    { TOKEN(TOK_EXP); }
+"log"    { TOKEN(TOK_LOG); }
+"log10"    { TOKEN(TOK_LOG10); }
+"sin"    { TOKEN(TOK_SIN); }
+"cos"    { TOKEN(TOK_COS); }
+"tan"   { TOKEN(TOK_TAN); }
+"asin"   { TOKEN(TOK_ASIN); }
+"acos"   { TOKEN(TOK_ACOS); }
+"atan"    { TOKEN(TOK_ATAN); }
+"atan2"   { TOKEN(TOK_ATAN2); }
+"sinh"    { TOKEN(TOK_SINH); }
+"cosh"   { TOKEN(TOK_COSH); }
+"tanh"    { TOKEN(TOK_TANH); }
+"imag"    { TOKEN(TOK_IMAG); }
+"arg"    { TOKEN(TOK_ARG); }
+"conj"    { TOKEN(TOK_CONJ); }
+
+"print"         { TOKEN(TOK_PRINT); }
+
+"PI"       { TOKEN(TOK_PI); }
+"EULER_CONSTANT"  { TOKEN(TOK_EULER_CONSTANT); }
+"SQRT_2"       { TOKEN(TOK_SQRT_2); }
+"PLANCK_CONSTANT"  { TOKEN(TOK_PLANCK_CONSTANT); }
+"REDUCED_PLANCK_CONSTANT"   { TOKEN(TOK_REDUCED_PLANCK_CONSTANT); }
+"SPEED_OF_LIGHT"     { TOKEN(TOK_SPEED_OF_LIGHT); }
+"BOLTZMANN_CONSTANT"   { TOKEN(TOK_BOLTZMANN_CONSTANT); }
+"ELEMENTARY_CHARGE"   { TOKEN(TOK_ELEMENTARY_CHARGE); }
+"ELECTRON_MASS"       { TOKEN(TOK_ELECTRON_MASS); }
+"PROTON_MASS"        { TOKEN(TOK_PROTON_MASS); }
+"NEUTRON_MASS"      { TOKEN(TOK_NEUTRON_MASS); }
+"VACUUM_PERMITTIVITY"    { TOKEN(TOK_VACUUM_PERMITTIVITY); }
+"VACUUM_PERMEABILITY"   { TOKEN(TOK_VACUUM_PERMEABILITY); }
+"AVOGADRO_CONSTANT"    { TOKEN(TOK_AVOGADRO_CONSTANT); }
+
 
 
 
