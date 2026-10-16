@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <errno.h> 
 
+ #include "bessel_parser.tab.h"
+
 int line_num = 1;
 int col_num = 1;
 int error_count = 0;
@@ -27,9 +29,9 @@ int string_overflow;
 		}                                              \                     
 	}while(0)
 
-// include parser header when connecting lexer to bison
 
-// #include "bessel_parser.tab.h"
+
+
 
 
 //token types- we are starting from 256 to avoid any clashes with ASCII char codes.
