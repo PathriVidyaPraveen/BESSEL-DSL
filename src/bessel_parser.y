@@ -1,4 +1,4 @@
-    %code requires {
+%code requires {
 #include "ast.h"
 }
 
@@ -22,6 +22,7 @@ void yyerror(const char *msg);
 #include "ast.h" /* the %{ %} prologue precedes %code requires in the .c file */
 #include "ast_expr.h" 
 #include "ast_decl.h"
+#include "ast_stmt.h"
 #include "ast_phys.h" 
 
 Node *ast_root = NULL;
@@ -188,8 +189,11 @@ primary
     | constant     { $$ = $1; }
     | TOK_IDENTIFIER { $$ = nd_str(K_IDENT, "Ident", ND_LOC(@1), $1); }
     | TOK_LPAREN expr TOK_RPAREN { $$ = $2; }
+    | call        { $$ = $1; }
     | math_func TOK_LPAREN arg_list TOK_RPAREN
         { $$ = ex_call($1, ND_LOC(@1), $3); }
+    | math_func TOK_LPAREN TOK_RPAREN
+        { $$ = ex_call($1, ND_LOC(@1), lst(K_ARG_LIST, "ArgList", ND_LOC(@2))); }
     | TOK_REAL TOK_LPAREN expr TOK_RPAREN
         { $$ = ex_call(ex_strdup("real"), ND_LOC(@1),
                        lst1(K_ARG_LIST, "ArgList", ND_LOC(@3), $3)); }
@@ -246,6 +250,13 @@ math_func
     | TOK_COMMUTATOR  { $$ = ex_strdup("commutator"); }
     | TOK_EXPECTATION { $$ = ex_strdup("expectation"); }
     | TOK_INTEGRATE   { $$ = ex_strdup("integrate"); }
+    ;
+
+call
+    : TOK_IDENTIFIER TOK_LPAREN TOK_RPAREN
+        { $$ = ex_call($1, ND_LOC(@1), lst(K_ARG_LIST, "ArgList", ND_LOC(@2))); }
+    | TOK_IDENTIFIER TOK_LPAREN arg_list TOK_RPAREN
+        { $$ = ex_call($1, ND_LOC(@1), $3); }
     ;
 
 arg_list
