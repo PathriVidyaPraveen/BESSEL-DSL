@@ -1,4 +1,4 @@
-%code requires {
+    %code requires {
 #include "ast.h"
 }
 
@@ -22,6 +22,7 @@ void yyerror(const char *msg);
 #include "ast.h" /* the %{ %} prologue precedes %code requires in the .c file */
 #include "ast_expr.h" 
 #include "ast_decl.h"
+#include "ast_phys.h" 
 
 Node *ast_root = NULL;
 %}
@@ -115,6 +116,11 @@ Node *ast_root = NULL;
 %type <node> while_stmt do_while_stmt return_stmt print_stmt print_args print_arg
 %type <sval> assign_op
 
+/* physics declarations */
+%type <node> domain_decl field_decl initial_decl init_params init_rhs
+%type <node> eq_decl boundary_decl bnd_spec abs_args abs_arg evolve_decl
+%type <sval> eq_class
+
 %start program
 
 %%
@@ -139,6 +145,12 @@ item
         { yyerrok; $$ = nd(NK_ERROR, "Error", ND_LOC(@1)); }
     | var_decl                { $$ = $1; }   
     | func_def                { $$ = $1; }
+    | domain_decl             { $$ = $1; }   
+    | field_decl              { $$ = $1; }   
+    | initial_decl            { $$ = $1; }   
+    | eq_decl                 { $$ = $1; }   
+    | boundary_decl           { $$ = $1; }   
+    | evolve_decl             { $$ = $1; }   
     ;
 
 expr
@@ -340,6 +352,99 @@ param_list:
 //param = type + name + optional array dims
 param:
     type TOK_IDENTIFIER dims_opt {$$ = dc_param($2, ND_LOC(@1), $1, $3);}
+    ;
+
+/* physics declarations */
+
+// domain x = [low, high] step s;
+domain_decl:
+    TOK_DOMAIN TOK_IDENTIFIER TOK_ASSIGN
+    TOK_LBRACKET expr TOK_COMMA expr TOK_RBRACKET
+    TOK_STEP expr TOK_SEMICOLON
+        {$$ = ph_domain($2, ND_LOC(@1), $5, $7, $10);}
+    ;
+
+// field psi : type;   or   field chi : complex[2];
+field_decl:
+    TOK_FIELD TOK_IDENTIFIER TOK_COLON type dims_opt TOK_SEMICOLON
+        {$$ = ph_field($2, ND_LOC(@1), $4, $5);}
+    ;
+
+// initial psi(x, y) = expr;   or   initial chi(x) = {..., 0.0};
+initial_decl:
+    TOK_INITIAL TOK_IDENTIFIER TOK_LPAREN init_params TOK_RPAREN
+    TOK_ASSIGN init_rhs TOK_SEMICOLON
+        {$$ = ph_initial($2, ND_LOC(@1), $4, $7);}
+    ;
+
+// coordinates like x or x, y 
+init_params:
+    TOK_IDENTIFIER
+        {$$ = lst1(K_INIT_PLIST, "InitParams", ND_LOC(@1),
+                   ph_init_param($1, ND_LOC(@1)));}
+    | init_params TOK_COMMA TOK_IDENTIFIER
+        {$$ = lst_add($1, ph_init_param($3, ND_LOC(@3)));}
+    ;
+
+// initial value is an expression or a list 
+init_rhs:
+    expr        {$$ = $1;}
+    | init_list {$$ = $1;}
+    ;
+
+// equation TDSE { L = R; }   - the '=' here is a plain assignment 
+eq_decl:
+    TOK_EQUATION eq_class TOK_LBRACE
+    expr TOK_ASSIGN expr TOK_SEMICOLON
+    TOK_RBRACE
+        {$$ = ph_eq($2, ND_LOC(@1), $4, $6);}
+    ;
+
+// equation class keywords, carried as a heap string
+eq_class:
+    TOK_TDSE {$$ = ex_strdup("TDSE");}
+    | TOK_TISE {$$ = ex_strdup("TISE");}
+    | TOK_GPE  {$$ = ex_strdup("GPE");}
+    ;
+
+// boundary psi { spec }
+boundary_decl:
+    TOK_BOUNDARY TOK_IDENTIFIER TOK_LBRACE bnd_spec TOK_RBRACE
+        {$$ = ph_boundary($2, ND_LOC(@1), $4);}
+    ;
+
+bnd_spec:
+    TOK_PERIODIC TOK_SEMICOLON
+        {$$ = nd(K_BND_PERIODIC, "BndPeriodic", ND_LOC(@1));}
+    | TOK_DIRICHLET TOK_LPAREN expr TOK_RPAREN TOK_SEMICOLON
+        {$$ = nd1(K_BND_DIRICHLET, "BndDirichlet", ND_LOC(@1), $3);}
+    | TOK_ABSORBING TOK_LPAREN abs_args TOK_RPAREN TOK_SEMICOLON
+        {$$ = $3;
+         $$->line = @1.first_line; $$->column = @1.first_column;}
+    ;
+
+// one or more key=value pairs inside absorbing(...)
+abs_args:
+    abs_arg
+        {$$ = lst1(K_BND_ABSORB, "BndAbsorb", ND_LOC(@1), $1);}
+    | abs_args TOK_COMMA abs_arg
+        {$$ = lst_add($1, $3);}
+    ;
+
+// width = 10.0    strength = 0.05
+abs_arg:
+    TOK_IDENTIFIER TOK_ASSIGN expr
+        {$$ = ph_abs_arg($1, ND_LOC(@1), $3);}
+    ;
+
+// evolve psi { from a; to b; step s; }   
+evolve_decl:
+    TOK_EVOLVE TOK_IDENTIFIER TOK_LBRACE
+    TOK_FROM expr TOK_SEMICOLON
+    TOK_TO   expr TOK_SEMICOLON
+    TOK_STEP expr TOK_SEMICOLON
+    TOK_RBRACE
+        {$$ = ph_evolve($2, ND_LOC(@1), $5, $8, $11);}
     ;
 
 
