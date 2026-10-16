@@ -23,7 +23,8 @@ void yyerror(const char *msg);
 #include "ast_expr.h" 
 #include "ast_decl.h"
 #include "ast_stmt.h"
-#include "ast_phys.h" 
+#include "ast_phys.h"
+#include "ast_op.h"
 
 Node *ast_root = NULL;
 %}
@@ -121,6 +122,7 @@ Node *ast_root = NULL;
 %type <node> domain_decl field_decl initial_decl init_params init_rhs
 %type <node> eq_decl boundary_decl bnd_spec abs_args abs_arg evolve_decl
 %type <sval> eq_class
+%type <node> operator_decl observable_decl symmetry_decl sym_kind
 
 %start program
 
@@ -151,7 +153,10 @@ item
     | initial_decl            { $$ = $1; }   
     | eq_decl                 { $$ = $1; }   
     | boundary_decl           { $$ = $1; }   
-    | evolve_decl             { $$ = $1; }   
+    | evolve_decl             { $$ = $1; }
+    | operator_decl           { $$ = $1; }
+    | observable_decl         { $$ = $1; }
+    | symmetry_decl           { $$ = $1; }
     ;
 
 expr
@@ -458,6 +463,29 @@ evolve_decl:
         {$$ = ph_evolve($2, ND_LOC(@1), $5, $8, $11);}
     ;
 
+// operator H = kinetic(mass) + potential(V);
+operator_decl:
+    TOK_OPERATOR TOK_IDENTIFIER TOK_ASSIGN expr TOK_SEMICOLON
+        {$$ = op_operator($2, ND_LOC(@1), $4);}
+    ;
+
+// observable energy = expectation(H,psi);
+observable_decl:
+    TOK_OBSERVABLE TOK_IDENTIFIER TOK_ASSIGN expr TOK_SEMICOLON
+        {$$ = op_observable($2, ND_LOC(@1), $4);}
+    ;
+
+// symmetry V : even;
+symmetry_decl:
+    TOK_SYMMETRY TOK_IDENTIFIER TOK_COLON sym_kind TOK_SEMICOLON
+        {$$ = op_symmetry($2, ND_LOC(@1), $4);}
+    ;
+
+sym_kind:
+    TOK_EVEN {$$ = nd_str(K_SYM_KIND,"SymKind",ND_LOC(@1),ex_strdup("even"));}
+    | TOK_ODD {$$ = nd_str(K_SYM_KIND,"SymKind",ND_LOC(@1),ex_strdup("odd"));}
+    ;
+
 
 //block contains stmt_list => update location to opening '{'
 block:
@@ -484,6 +512,7 @@ stmt:
     | do_while_stmt {$$ = $1;}
     | return_stmt   {$$ = $1;}
     | print_stmt    {$$ = $1;}
+    | error TOK_SEMICOLON { yyerrok; $$ = nd(NK_ERROR,"Error",ND_LOC(@1));}
     ;
 
 //lvalue => identifier or array access, eg. a[i][j]
