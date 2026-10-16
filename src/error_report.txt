@@ -1,0 +1,22 @@
+Lexical error at line 3, col 10: unexpected character '$' (0x24)
+test_errors.bessel:3:11: syntax error: unexpected ;
+Lexical error at line 4, col 10: malformed number '12abc'
+test_errors.bessel:4:15: syntax error: unexpected ;
+Lexical error at line 5, col 10: malformed number '1..2'
+test_errors.bessel:5:14: syntax error: unexpected ;
+Lexical error at line 6, col 12: integer literal out of range '99999999999999999999'
+test_errors.bessel:6:32: syntax error: unexpected ;
+test_errors.bessel:7:15: error: only the literal 1 is allowed in a unit
+test_errors.bessel:8:10: syntax error: unexpected ;
+test_errors.bessel:10:16: syntax error: unexpected ;
+test_errors.bessel:12:15: syntax error: unexpected {
+test_errors.bessel:13:5: syntax error: unexpected return
+test_errors.bessel:14:1: syntax error: unexpected }
+test_errors.bessel:15:14: syntax error: unexpected identifier, expecting even or odd
+test_errors.bessel:16:12: syntax error: unexpected kinetic, expecting =
+test_errors.bessel:18:1: syntax error: unexpected identifier
+test_errors.bessel:19:24: syntax error: unexpected identifier, expecting }
+test_errors.bessel:19:31: syntax error: unexpected }
+test_errors.bessel:20:1: syntax error: unexpected print
+Error: unterminated string at line 20
+test_errors.bessel: 21 error(s); no AST produced

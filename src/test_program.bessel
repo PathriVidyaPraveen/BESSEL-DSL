@@ -1,0 +1,140 @@
+domain x = [0.0, 100e-9] step 1e-10 @ (m);
+domain y = [-5.0e-9, 5.0e-9] step .5e-10 @ (m);
+
+field psi : complex;
+field chi : complex[2];
+field V : real;
+
+int N = 100;
+bool verbose = true;
+bool quiet = false;
+real hbar = REDUCED_PLANCK_CONSTANT @ (J*s);
+real mass = ELECTRON_MASS @ (kg);
+real k0 = 5e8 @ (1/m);
+real accel = 9.81 @ (m/s^2);
+real force = 1.0 @ (kg*m*s^-2);
+real dt = 1E-16 @ (s);
+real g = 0.5;
+real consts[14] = {PI, EULER_CONSTANT, SQRT_2, PLANCK_CONSTANT, REDUCED_PLANCK_CONSTANT,
+                   SPEED_OF_LIGHT, BOLTZMANN_CONSTANT, ELEMENTARY_CHARGE, ELECTRON_MASS,
+                   PROTON_MASS, NEUTRON_MASS, VACUUM_PERMITTIVITY, VACUUM_PERMEABILITY,
+                   AVOGADRO_CONSTANT};
+complex sigma_x[2][2] = {{0, 1}, {1, 0}};
+complex R[2][2] = {{0, -i}, {i, 0}};
+real grid[4][4];
+
+real gaussian(real x, real center, real width) {
+    return exp(-(x - center)^2 / (2 * width^2));
+}
+
+real barrier(real x) {
+    if (x > 60e-9 @ (m) && x < 65e-9 @ (m)) {
+        return 0.02 @ (eV);
+    } else if (x < 0.0 || x > 100e-9 @ (m)) {
+        return 1.0 @ (eV);
+    } else {
+        return 0.0 @ (eV);
+    }
+}
+
+real maths(real a, real b, complex z) {
+    real r = abs(a) + min(a, b) + max(a, b) + floor(a) + ceil(b) + sqrt(a) + pow(a, b);
+    r += exp(a) + log(a) + log10(b) + sin(a) + cos(a) + tan(a);
+    r -= asin(a) + acos(a) + atan(a) + atan2(a, b) + sinh(a) + cosh(a) + tanh(a);
+    r *= real(z) + imag(z) + arg(z) + abs(conj(z));
+    r /= 2;
+    return -a^2 + a * b / 3 - a % 2 + (a + b) * (a - b) + +a - -b;
+}
+
+bool logic(int a, int b) {
+    return !(a == b) && (a != b || a < b) && a <= b || a > b && a >= b;
+}
+
+int control(int n, real arr[10]) {
+    int s = 0;
+    int k = 0;
+    for (int j = 0; j < n; j += 1) {
+        if (j % 2 == 0)
+            s += j;
+        else
+            s -= 1;
+    }
+    for (k = 0; k < 10; k = k + 1) {
+        arr[k] = k * 2.5;
+    }
+    for (;;) {
+        return s;
+    }
+    while (s > 0) {
+        s = s - 1;
+        if (s == 5) if (verbose) s = 4; else s = 3;
+    }
+    do {
+        s += 2;
+        grid[1][2] = grid[0][0] * 3;
+    } while (s < 10 && !quiet);
+    {
+        int inner = s;
+        print("inner = ", inner, "\n", "tab\tquote\"backslash\\");
+    }
+    update(s, n);
+    print(s);
+    return;
+}
+
+int update(int a, int b) {
+    return a + b;
+}
+
+int empty_fn() {
+}
+
+initial V(x) = barrier(x);
+initial psi(x, y) = gaussian(x, 30e-9 @ (m), 5e-9 @ (m)) * exp(i * k0 * x);
+initial chi(x) = {gaussian(x, 30e-9 @ (m), 5e-9 @ (m)) * exp(i * k0 * x), 0.0};
+
+equation TDSE {
+    i * hbar * ddt(chi) = -(hbar * hbar / (2 * mass)) * laplacian(chi) + V * chi;
+}
+
+equation TISE {
+    H(psi) = E * psi;
+}
+
+equation GPE {
+    i * ddt(psi) = -0.5 * laplacian(psi) + V * psi + g * abs(psi)^2 * psi;
+}
+
+boundary psi {
+    periodic;
+}
+
+boundary chi {
+    absorbing(width = 20.0, strength = 0.1);
+}
+
+boundary V {
+    dirichlet(0.0);
+}
+
+evolve chi {
+    from 0.0 @ (s);
+    to 1e-12 @ (s);
+    step dt;
+}
+
+symmetry V : even;
+symmetry psi : odd;
+
+operator H = kinetic(mass) + potential(V);
+operator P = momentum();
+operator X = position();
+operator Sz = sigma_z;
+operator G = gradient(psi);
+operator L = laplacian(psi);
+
+observable energy = expectation(H, chi);
+observable spin_z = expectation(Sz, chi);
+observable comm_HP = expectation(commutator(H, P), psi);
+observable norm = integrate(abs(psi)^2);
+observable density = abs(psi)^2;
