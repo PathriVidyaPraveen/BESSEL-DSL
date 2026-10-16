@@ -1,188 +1,90 @@
-#include "ast.h"
-
 #include <stdlib.h>
 #include <string.h>
+#include "ast.h"
 
-
-static void die_oom(void) {
-
-    fprintf(stderr, "fatal: out of memory while building the AST\n");
-    exit(2);
-}
-
-static void *xcalloc(size_t n, size_t sz) {
-    void *p = calloc(n,  sz);
-
-    if (!p) die_oom();
+static void *xmalloc(size_t n) {
+    void *p = calloc(1, n);
+    if (!p) { fprintf(stderr, "out of memory\n"); exit(2); }
     return p;
 }
 
-static void *xrealloc(void  *old, size_t sz) {
-    void *p = realloc(old, sz);
-    if (!p) die_oom();
-    return p;
-}
-
-
-Node *nd(int  kind, const char *kind_name, int line, int  col ) {
-    Node *n = (Node *)xcalloc(1, sizeof(Node));
-    n->kind = kind;
-    
-    n->kind_name = kind_name ? kind_name : "?";
-    n->line = line;
-    n->column = col;
-    n->vtype = VAL_NONE;
-    n->children = NULL;
-    n->nchild = 0;
-    n->cap = 0;
+Node *nd(int kind, const char *name, int line, int col) {
+    Node *n = xmalloc(sizeof *n);
+    n->kind = kind; n->name = name; n->line = line; n->column = col;
     return n;
 }
 
-Node *node_add_child(Node *parent, Node *child) {
-    if (!parent) {
-        node_free(child);
-        return NULL;
+Node *node_add(Node *parent, Node *child) {
+    if (!child) return parent;
+    if (parent->nkids == parent->cap) {
+        parent->cap = parent->cap ? parent->cap * 2 : 4;
+        parent->kids = realloc(parent->kids, (size_t)parent->cap * sizeof *parent->kids);
+        if (!parent->kids) { fprintf(stderr, "out of memory\n"); exit(2); }
     }
-    if (!child) {
-       
-        child = nd(NK_ERROR, "Error", parent->line, parent->column);
-    }
-    if (parent->nchild == parent->cap) {
-        int newcap = parent->cap ? parent->cap * 2 : 4;
-        parent->children =
-            (Node **)xrealloc(parent->children, (size_t)newcap * sizeof(Node *));
-        parent->cap = newcap;
-    }
-    parent->children[parent->nchild++] = child;
+    parent->kids[parent->nkids++] = child;
     return parent;
 }
 
-Node *nd1(int kind, const char *kind_name, int line, int col, Node *a) {
-    Node *n = nd(kind, kind_name, line, col);
-    node_add_child(n, a);
+Node *nd1(int kind, const char *name, int line, int col, Node *a) {
+    return node_add(nd(kind, name, line, col), a);
+}
+
+Node *nd2(int kind, const char *name, int line, int col, Node *a, Node *b) {
+    return node_add(node_add(nd(kind, name, line, col), a), b);
+}
+
+Node *nd_int(int kind, const char *name, int line, int col, int64_t v) {
+    Node *n = nd(kind, name, line, col);
+    n->ival = v; n->has_ival = 1;
     return n;
 }
 
-Node *nd2(int kind, const char *kind_name, int line, int col, Node *a,
-          Node *b) {
-    Node *n = nd(kind, kind_name, line, col);
-    node_add_child(n, a);
-    node_add_child(n, b);
+Node *nd_real(int kind, const char *name, int line, int col, double v) {
+    Node *n = nd(kind, name, line, col);
+    n->fval = v; n->has_fval = 1;
     return n;
 }
 
-Node *nd3(int kind, const char *kind_name, int line, int col, Node *a, Node *b,
-          Node *c) {
-    Node *n = nd(kind, kind_name, line, col);
-    node_add_child(n, a);
-    node_add_child(n, b);
-    node_add_child(n, c);
+Node *nd_str(int kind, const char *name, int line, int col, char *s) {
+    Node *n = nd(kind, name, line, col);
+    n->sval = s;
     return n;
 }
 
-Node *lst(int kind, const char *kind_name, int line, int col) {
-    return nd(kind, kind_name, line, col);
+Node *lst(int kind, const char *name, int line, int col) {
+    return nd(kind, name, line, col);
 }
 
-Node *lst1(int kind, const char *kind_name, int line, int col, Node *first) {
-    Node *l = lst(kind, kind_name, line, col);
-    node_add_child(l, first);
-    return l;
+Node *lst1(int kind, const char *name, int line, int col, Node *first) {
+    return node_add(nd(kind, name, line, col), first);
 }
 
-Node *lst_add(Node *list, Node *item) { return node_add_child(list, item); }
-
-Node *nd_int(int kind, const char *kind_name, int line, int col, int64_t v) {
-    Node *n = nd(kind, kind_name, line, col);
-    n->vtype = VAL_INT;
-    n->val.ival = v;
-    return n;
+Node *lst_add(Node *list, Node *child) {
+    return node_add(list, child);
 }
 
-Node *nd_real(int kind, const char *kind_name, int line, int col, double v) {
-    Node *n = nd(kind, kind_name, line, col);
-    n->vtype = VAL_REAL;
-    n->val.fval = v;
-    return n;
+void node_free(Node *n) {
+    if (!n) return;
+    for (int i = 0; i < n->nkids; i++) node_free(n->kids[i]);
+    free(n->kids);
+    free(n->sval);
+    free(n);
 }
 
-Node *nd_str(int kind, const char *kind_name, int line, int col, char *s) {
-    Node *n = nd(kind, kind_name, line, col);
-    n->vtype = VAL_STR;
-    n->val.sval = s; /* ownership transferred */
-    return n;
+static void print_rec(const Node *n, FILE *out, const char *prefix, int last, int root) {
+    if (!root) fprintf(out, "%s%s", prefix, last ? "â””â”€ " : "â”œâ”€ ");
+    fprintf(out, "%s", n->name ? n->name : "?");
+    if (n->sval)     fprintf(out, " %s", n->sval);
+    if (n->has_ival) fprintf(out, " %lld", (long long)n->ival);
+    if (n->has_fval) fprintf(out, " %g", n->fval);
+    fprintf(out, "  @%d:%d\n", n->line, n->column);
+
+    char next[512];
+    snprintf(next, sizeof next, "%s%s", root ? "" : prefix, root ? "" : (last ? "   " : "â”‚  "));
+    for (int i = 0; i < n->nkids; i++)
+        print_rec(n->kids[i], out, next, i == n->nkids - 1, 0);
 }
 
-Node *nd_empty(int line, int col) { return nd(NK_EMPTY, "Empty", line, col); }
-
-
-static void print_escaped(const char *s, FILE *out) {
-    fputc('"', out);
-    for (; s && *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        switch (c) {
-        case '"':  fputs("\\\"", out); break;
-        case '\\': fputs("\\\\", out); break;
-        case '\n': fputs("\\n", out); break;
-        case '\t': fputs("\\t", out); break;
-        case '\r': fputs("\\r", out); break;
-        default:
-            if (c < 0x20 || c == 0x7f)
-                fprintf(out, "\\x%02X", c);
-            else
-                fputc(c, out);
-        }
-    }
-    fputc('"', out);
+void node_print(const Node *n, FILE *out) {
+    if (n) print_rec(n, out, "", 1, 1);
 }
-
-static void print_real(double v, FILE *out) {
-    char buf[64];
-    int prec;
-    for (prec = 15; prec <= 17; prec++) {
-        snprintf(buf, sizeof buf, "%.*g", prec, v);
-        if (strtod(buf, NULL) == v) break;
-    }
-    fputs(buf, out);
-}
-
-static void print_rec(const Node *n, FILE *out, int depth) {
-    int i;
-    for (i = 0; i < depth; i++) fputs("  ", out);
-    if (!n) {
-        fputs("(null)\n", out);
-        return;
-    }
-    fprintf(out, "%s [%d:%d]", n->kind_name ? n->kind_name : "?", n->line,
-            n->column);
-    switch (n->vtype) {
-    case VAL_INT:
-        fprintf(out, " %lld", (long long)n->val.ival);
-        break;
-    case VAL_REAL:
-        fputc(' ', out);
-        print_real(n->val.fval, out);
-        break;
-    case VAL_STR:
-        fputc(' ', out);
-        print_escaped(n->val.sval, out);
-        break;
-    case VAL_NONE:
-    default:
-        break;
-    }
-    fputc('\n', out);
-    for (i = 0; i < n->nchild; i++) print_rec(n->children[i], out, depth + 1);
-}
-
-void node_print(const Node *node, FILE *out) { print_rec(node, out, 0); }
-
-void node_free(Node *node) {
-    int i;
-    if (!node) return;
-    for (i = 0; i < node->nchild; i++) node_free(node->children[i]);
-    free(node->children);
-    if (node->vtype == VAL_STR) free(node->val.sval);
-    free(node);
-}
-
