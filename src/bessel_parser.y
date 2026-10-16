@@ -110,6 +110,11 @@ Node *ast_root = NULL;
 %type <node> type var_decl var_decl_nosemi func_def
 %type <node> param_list param_list_opt param dims_opt init_opt
 
+%type <node> block stmt stmt_list lvalue assign_nosemi assign_stmt
+%type <node> call call_stmt if_stmt for_stmt for_init for_cond for_update
+%type <node> while_stmt do_while_stmt return_stmt print_stmt print_args print_arg
+%type <sval> assign_op
+
 %start program
 
 %%
@@ -336,6 +341,137 @@ param_list:
 param:
     type TOK_IDENTIFIER dims_opt {$$ = dc_param($2, ND_LOC(@1), $1, $3);}
     ;
+
+
+//block contains stmt_list => update location to opening '{'
+block:
+    TOK_LBRACE stmt_list TOK_RBRACE
+        {$$ = $2;
+         $$->line = @1.first_line; $$->column = @1.first_column;}
+    ;
+
+//empty block allowed; otherwise add each stmt to the list
+stmt_list:
+    %empty            {$$ = lst(K_BLOCK, "Block", ND_LOC(@$));}
+    | stmt_list stmt  {$$ = lst_add($1, $2);}
+    ;
+
+//all supported stmt types => declarations, assignments, loops, etc
+stmt:
+    block           {$$ = $1;}
+    | var_decl      {$$ = $1;}
+    | assign_stmt   {$$ = $1;}
+    | call_stmt     {$$ = $1;}
+    | if_stmt       {$$ = $1;}
+    | for_stmt      {$$ = $1;}
+    | while_stmt    {$$ = $1;}
+    | do_while_stmt {$$ = $1;}
+    | return_stmt   {$$ = $1;}
+    | print_stmt    {$$ = $1;}
+    ;
+
+//lvalue => identifier or array access, eg. a[i][j]
+lvalue:
+    TOK_IDENTIFIER                          {$$ = nd_str(K_IDENT, "Ident", ND_LOC(@1), $1);}
+    | lvalue TOK_LBRACKET expr TOK_RBRACKET {$$ = nd2(K_INDEX, "Index", ND_LOC(@2), $1, $3);}
+    ;
+
+//supported assignment operators
+assign_op:
+    TOK_ASSIGN         {$$ = ex_strdup("=");}
+    | TOK_PLUS_ASSIGN  {$$ = ex_strdup("+=");}
+    | TOK_MINUS_ASSIGN {$$ = ex_strdup("-=");}
+    | TOK_STAR_ASSIGN  {$$ = ex_strdup("*=");}
+    | TOK_SLASH_ASSIGN {$$ = ex_strdup("/=");}
+    ;
+
+//assignment w/o ';' => reused in for init and update
+assign_nosemi:
+    lvalue assign_op expr {$$ = st_assign($2, ND_LOC(@2), $1, $3);}
+    ;
+
+//normal assignment => add semicolon
+assign_stmt:
+    assign_nosemi TOK_SEMICOLON {$$ = $1;}
+    ;
+
+//function call used as a stmt => requires ';'
+call_stmt:
+    call TOK_SEMICOLON {$$ = nd1(K_CALL_STMT, "CallStmt", ND_LOC(@1), $1);}
+    ;
+
+//if/else => LOWER_THAN_ELSE resolves dangling else to nearest if 
+if_stmt:
+    TOK_IF TOK_LPAREN expr TOK_RPAREN stmt %prec LOWER_THAN_ELSE
+        {$$ = st_if(ND_LOC(@1), $3, $5, dc_empty(ND_LOC(@5)));}
+    | TOK_IF TOK_LPAREN expr TOK_RPAREN stmt TOK_ELSE stmt
+        {$$ = st_if(ND_LOC(@1), $3, $5, $7);}
+    ;
+
+//for loop => init ; condition ; update, followed by body
+for_stmt:
+    TOK_FOR TOK_LPAREN for_init TOK_SEMICOLON for_cond TOK_SEMICOLON for_update TOK_RPAREN stmt
+        {$$ = st_for(ND_LOC(@1), $3, $5, $7, $9);}
+    ;
+
+//for init => empty, var decl or assignment; ';' handled above
+for_init:
+    %empty            {$$ = dc_empty(ND_LOC(@$));}
+    | var_decl_nosemi {$$ = $1;}
+    | assign_nosemi   {$$ = $1;}
+    ;
+
+//for condition => expr or empty
+for_cond:
+    %empty   {$$ = dc_empty(ND_LOC(@$));}
+    | expr   {$$ = $1;}
+    ;
+
+//for update => assignment or empty; no semicolon here
+for_update:
+    %empty          {$$ = dc_empty(ND_LOC(@$));}
+    | assign_nosemi {$$ = $1;}
+    ;
+
+//while => check condition first, then execute body
+while_stmt:
+    TOK_WHILE TOK_LPAREN expr TOK_RPAREN stmt
+        {$$ = nd2(K_WHILE, "While", ND_LOC(@1), $3, $5);}
+    ;
+
+//do-while => execute body first, then check condition 
+do_while_stmt:
+    TOK_DO stmt TOK_WHILE TOK_LPAREN expr TOK_RPAREN TOK_SEMICOLON
+        {$$ = nd2(K_DO_WHILE, "DoWhile", ND_LOC(@1), $2, $5);}
+    ;
+
+//return can have an expr or be empty
+return_stmt:
+    TOK_RETURN TOK_SEMICOLON
+        {$$ = nd1(K_RETURN, "Return", ND_LOC(@1), dc_empty(ND_LOC(@2)));}
+    | TOK_RETURN expr TOK_SEMICOLON
+        {$$ = nd1(K_RETURN, "Return", ND_LOC(@1), $2);}
+    ;
+
+//print stmt => set location to the 'print' keyword
+print_stmt:
+    TOK_PRINT TOK_LPAREN print_args TOK_RPAREN TOK_SEMICOLON
+        {$$ = $3;
+         $$->line = @1.first_line; $$->column = @1.first_column;}
+    ;
+
+//print args => comma-separated list
+print_args:
+    print_arg                         {$$ = lst1(K_PRINT, "Print", ND_LOC(@1), $1);}
+    | print_args TOK_COMMA print_arg  {$$ = lst_add($1, $3);}
+    ;
+
+//print accepts string literals or normal expressions
+print_arg:
+    TOK_STRING_LIT   {$$ = nd_str(K_STRING_LIT, "StringLit", ND_LOC(@1), $1);}
+    | expr           {$$ = $1;}
+    ;
+
 
 %%
 
