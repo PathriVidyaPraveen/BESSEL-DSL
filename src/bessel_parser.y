@@ -20,7 +20,8 @@ void yyerror(const char *msg);
 #include <string.h>
 
 #include "ast.h" /* the %{ %} prologue precedes %code requires in the .c file */
-#include "ast_expr.h" /* Person 2: expression / unit node kinds + helpers */
+#include "ast_expr.h" 
+#include "ast_decl.h"
 
 Node *ast_root = NULL;
 %}
@@ -106,6 +107,9 @@ Node *ast_root = NULL;
 %type <sval> math_func
 %type <ival> int_exponent
 
+%type <node> type var_decl var_decl_nosemi func_def
+%type <node> param_list param_list_opt param dims_opt init_opt
+
 %start program
 
 %%
@@ -128,8 +132,8 @@ item
         { yyerrok; $$ = nd(NK_ERROR, "Error", ND_LOC(@1)); }
     | error TOK_RBRACE
         { yyerrok; $$ = nd(NK_ERROR, "Error", ND_LOC(@1)); }
-    | expr TOK_SEMICOLON      { $$ = $1; }
-    | init_list TOK_SEMICOLON { $$ = $1; }
+    | var_decl                { $$ = $1; }   
+    | func_def                { $$ = $1; }
     ;
 
 expr
@@ -215,6 +219,16 @@ math_func
     | TOK_IMAG  { $$ = ex_strdup("imag"); }
     | TOK_ARG   { $$ = ex_strdup("arg"); }
     | TOK_CONJ  { $$ = ex_strdup("conj"); }
+    | TOK_KINETIC     { $$ = ex_strdup("kinetic"); }
+    | TOK_POTENTIAL   { $$ = ex_strdup("potential"); }
+    | TOK_MOMENTUM    { $$ = ex_strdup("momentum"); }
+    | TOK_POSITION    { $$ = ex_strdup("position"); }
+    | TOK_LAPLACIAN   { $$ = ex_strdup("laplacian"); }
+    | TOK_GRADIENT    { $$ = ex_strdup("gradient"); }
+    | TOK_DDT         { $$ = ex_strdup("ddt"); }
+    | TOK_COMMUTATOR  { $$ = ex_strdup("commutator"); }
+    | TOK_EXPECTATION { $$ = ex_strdup("expectation"); }
+    | TOK_INTEGRATE   { $$ = ex_strdup("integrate"); }
     ;
 
 arg_list
@@ -268,6 +282,59 @@ unit_atom
 int_exponent
     : TOK_INT_LIT                { $$ = $1; }
     | TOK_MINUS TOK_INT_LIT      { $$ = -$2; }
+    ;
+
+//basic types supported by BESSEL => create Type node
+type :
+    TOK_INT       {$$ = dc_type("int", ND_LOC(@1));}
+    | TOK_REAL    {$$ = dc_type("real", ND_LOC(@1));}
+    | TOK_COMPLEX {$$ = dc_type("complex", ND_LOC(@1));}
+    | TOK_BOOL    {$$ = dc_type("bool", ND_LOC(@1));}
+    ;
+
+//normal var decl's semicolon handled here
+var_decl:
+    var_decl_nosemi TOK_SEMICOLON {$$ = $1;}
+    ;
+
+//type + name + optional array dims + optional init
+var_decl_nosemi:
+    type TOK_IDENTIFIER dims_opt init_opt {$$ = dc_var_decl($2, ND_LOC(@1), $1, $3, $4);}
+    ;
+
+//array dims: empty for scalar, multiple [] for arrays
+dims_opt:
+    %empty                                    {$$ = lst(K_DIM_LIST, "DimList", ND_LOC(@$));}
+    | dims_opt TOK_LBRACKET expr TOK_RBRACKET {$$ = lst_add($1, $3);}
+    ;
+
+//init is optional, supports both expr and init_list
+init_opt:
+    %empty                    {$$ = dc_empty(ND_LOC(@$));}
+    | TOK_ASSIGN expr         {$$ = $2;}
+    | TOK_ASSIGN init_list    {$$ = $2;}
+    ;
+
+//function: return type, name, params and body
+func_def:
+    type TOK_IDENTIFIER TOK_LPAREN param_list_opt TOK_RPAREN block {$$ = dc_func_def($2, ND_LOC(@1), $1, $4, $6);}
+    ;
+
+//empty params also allowed
+param_list_opt:
+    %empty       {$$ = lst(K_PARAM_LIST, "ParamList", ND_LOC(@$));}
+    | param_list {$$ = $1;}
+    ;
+
+//comma-separated params: so that we can add any params to the list
+param_list:
+    param                         {$$ = lst1(K_PARAM_LIST, "ParamList", ND_LOC(@1), $1);}
+    | param_list TOK_COMMA param  {$$ = lst_add($1, $3);}
+    ;
+
+//param = type + name + optional array dims
+param:
+    type TOK_IDENTIFIER dims_opt {$$ = dc_param($2, ND_LOC(@1), $1, $3);}
     ;
 
 %%

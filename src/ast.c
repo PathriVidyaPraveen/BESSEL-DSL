@@ -72,7 +72,9 @@ void node_free(Node *n) {
 }
 
 static void print_rec(const Node *n, FILE *out, const char *prefix, int last, int root) {
-    if (!root) fprintf(out, "%s%s", prefix, last ? "â””â”€ " : "â”œâ”€ ");
+    if (!root) {
+        fprintf(out, "%s%s", prefix, last ? "└── " : "├── ");
+    }
     fprintf(out, "%s", n->name ? n->name : "?");
     if (n->sval)     fprintf(out, " %s", n->sval);
     if (n->has_ival) fprintf(out, " %lld", (long long)n->ival);
@@ -80,7 +82,9 @@ static void print_rec(const Node *n, FILE *out, const char *prefix, int last, in
     fprintf(out, "  @%d:%d\n", n->line, n->column);
 
     char next[512];
-    snprintf(next, sizeof next, "%s%s", root ? "" : prefix, root ? "" : (last ? "   " : "â”‚  "));
+    snprintf(next, sizeof next, "%s%s",
+             root ? "" : prefix,
+             root ? "" : (last ? "   " : "│  "));
     for (int i = 0; i < n->nkids; i++)
         print_rec(n->kids[i], out, next, i == n->nkids - 1, 0);
 }
