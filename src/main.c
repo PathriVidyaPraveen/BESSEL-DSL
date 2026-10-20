@@ -2,45 +2,70 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include "ast.h"
 #include "bessel_parser.tab.h"
+#include "sema.h"
 
 const char *g_filename = "<input>";
 
-int main(int argc, char **argv) {
-    FILE *f;
-    int rc, ok;
+static void usage(const char *prog){
+    fprintf(stderr,"Usage: %s [--parse-only] <input.bessel>\n", prog);
+}
 
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s <input.bessel>\n", argc > 0 ? argv[0] : "bessel");
+int main(int argc, char **argv){
+    const char *prog = argc > 0 ? argv[0] : "bessel";
+    const char *path = NULL;
+    int parse_only = 0;
+    for(int k = 1; k < argc; k++){
+        if(strcmp(argv[k], "--parse-only") == 0){
+            parse_only = 1;
+        }
+        else if(!path){
+            path = argv[k];
+        }
+        else{
+            usage(prog);
+            return 2;
+        }
+    }
+    if(!path){
+        usage(prog);
         return 2;
     }
 
-    f = fopen(argv[1], "r");
-    if (!f) {
-        fprintf(stderr, "Error: cannot open file '%s': %s\n", argv[1],
-                strerror(errno));
+    FILE *f = fopen(path,"r");
+    if(!f){
+        fprintf(stderr, "Error: cannot open file '%s': %s\n", path,strerror(errno));
         return 1;
     }
-
-    g_filename = argv[1];
+    // lexical analysis and syntax analysis
+    g_filename = path;
     yyin = f;
-
-    rc = yyparse();
-    ok = (rc == 0 && error_count == 0);
-
-    if (ok) {
-        node_print(ast_root, stdout);
-    } else {
-        fprintf(stderr, "%s: %d error(s); no AST produced\n", g_filename,
-                error_count > 0 ? error_count : 1);
+    int rc = yyparse();
+    int parsed = (rc == 0 &&error_count == 0);
+    int status = 0;
+    if(!parsed){
+        fprintf(stderr, "%s: %d error(s); no AST produced\n", g_filename, error_count > 0 ? error_count : 1);
+        status = 1;
+    }else if(parse_only){
+        node_print(ast_root,stdout);
+    }else{
+        // semnatic analysis
+        SemaCtx *ctx = sema_create(ast_root, g_filename);
+        int errors = sema_run(ctx);
+        if(errors == 0){
+            sema_dump_typed_ast(ctx,stdout);
+            fputc('\n',stdout);
+            sema_program_print(sema_program(ctx),stdout);
+        }else{
+            fprintf(stderr, "%s: %d semantic error(s)\n", g_filename,errors);
+            status = 3;
+        }
+        sema_destroy(ctx);
     }
-
     node_free(ast_root);
     ast_root = NULL;
     fclose(f);
     yylex_destroy();
-
-    return ok ? 0 : 1;
+    return status;
 }

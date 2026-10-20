@@ -1,0 +1,47 @@
+domain x = [0, 1] step 0.1;
+
+real hbar = 1.0;
+real mass = 1.0;
+real a = 1.0;
+real a = 2.0;
+field x : real;
+real i = 3.0;
+real time = 4.0;
+real b = c + 1.0;
+real c = 5.0;
+real d = d + 1.0;
+
+field psi : complex;
+field V : real;
+
+real f(real p) {
+    real q = 1.0;
+    real q = 2.0;
+    return p + psi + x + undefined_name + f(p);
+}
+
+real g(real p, real p) {
+    return p;
+}
+
+real h(real p) {
+    {
+        real inner = 1.0;
+    }
+    for (int j = 0; j < 2; j = j + 1) {
+        p = p + j;
+    }
+    return p + inner + j;
+}
+
+initial V(x) = 2.0 * t;
+
+equation TDSE {
+    i * hbar * ddt(psi) = -(hbar * hbar / (2 * mass)) * laplacian(psi) + E * psi;
+}
+
+operator S = sigma_z;
+
+real k(real p) {
+    return p * S;
+}

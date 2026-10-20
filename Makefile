@@ -6,8 +6,13 @@ SRC = src
 BUILD = build
 
 CFLAGS = -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -I$(SRC) -I$(BUILD)
+
 HDRS = $(addprefix $(SRC)/, ast.h ast_expr.h ast_decl.h ast_stmt.h ast_phys.h ast_op.h)
-OBJS = $(addprefix $(BUILD)/, main.o ast.o ast_expr.o bessel_parser.tab.o lex.yy.o)
+SEMA_HDRS = $(SRC)/sema.h $(HDRS)
+SEMA_OBJS = $(addprefix $(BUILD)/, sema.o sema_scope.o sema_stubs.o)
+
+OBJS = $(addprefix $(BUILD)/, main.o ast.o ast_expr.o bessel_parser.tab.o lex.yy.o) \
+       $(SEMA_OBJS)
 
 $(BUILD)/bessel: $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS)
@@ -29,11 +34,12 @@ $(BUILD)/%.o: $(SRC)/%.c | $(BUILD)
 $(BUILD)/%.o: $(BUILD)/%.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/main.o: $(SRC)/main.c $(BUILD)/bessel_parser.tab.h $(HDRS)
+$(BUILD)/main.o: $(SRC)/main.c $(BUILD)/bessel_parser.tab.h $(SEMA_HDRS)
 $(BUILD)/ast.o: $(SRC)/ast.c $(SRC)/ast.h
 $(BUILD)/ast_expr.o: $(SRC)/ast_expr.c $(SRC)/ast_expr.h $(SRC)/ast.h
 $(BUILD)/bessel_parser.tab.o: $(BUILD)/bessel_parser.tab.c $(HDRS)
 $(BUILD)/lex.yy.o: $(BUILD)/lex.yy.c $(BUILD)/bessel_parser.tab.h $(SRC)/ast.h
+$(SEMA_OBJS): $(SEMA_HDRS)
 
 clean:
 	rm -rf $(BUILD)

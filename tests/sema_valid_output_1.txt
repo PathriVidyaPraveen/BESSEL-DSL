@@ -1,0 +1,193 @@
+Program  @1:1
+├── Domain x  @1:1
+│  ├── IntLit 0  @1:13
+│  ├── IntLit 10  @1:16
+│  └── RealLit 0.5  @1:25
+├── VarDecl hbar  @3:1
+│  ├── Type real  @3:1
+│  ├── DimList  @3:9
+│  └── RealLit 1  @3:13
+├── VarDecl mass  @4:1
+│  ├── Type real  @4:1
+│  ├── DimList  @4:9
+│  └── RealLit 1  @4:13
+├── VarDecl width  @5:1
+│  ├── Type real  @5:1
+│  ├── DimList  @5:10
+│  └── RealLit 2  @5:14
+├── Field psi  @7:1
+│  ├── Type complex  @7:13
+│  └── DimList  @7:19
+├── Field V  @8:1
+│  ├── Type real  @8:11
+│  └── DimList  @8:14
+├── FuncDef gaussian  @10:1
+│  ├── Type real  @10:1
+│  ├── ParamList  @10:15
+│  │  ├── Param x  @10:15
+│  │  │  ├── Type real  @10:15
+│  │  │  └── DimList  @10:20
+│  │  ├── Param center  @10:23
+│  │  │  ├── Type real  @10:23
+│  │  │  └── DimList  @10:33
+│  │  └── Param width  @10:36
+│  │     ├── Type real  @10:36
+│  │     └── DimList  @10:45
+│  └── Block  @10:48
+│     └── Return  @11:5
+│        └── Call exp  @11:12
+│           └── ArgList  @11:16
+│              └── BinOp /  @11:32
+│                 ├── UnOp -  @11:16
+│                 │  └── BinOp ^  @11:29
+│                 │     ├── BinOp -  @11:20
+│                 │     │  ├── Ident x  @11:18  -> parameter
+│                 │     │  └── Ident center  @11:22  -> parameter
+│                 │     └── IntLit 2  @11:30
+│                 └── BinOp *  @11:37
+│                    ├── IntLit 2  @11:35
+│                    └── BinOp ^  @11:44
+│                       ├── Ident width  @11:39  -> parameter
+│                       └── IntLit 2  @11:45
+├── FuncDef smooth  @14:1
+│  ├── Type real  @14:1
+│  ├── ParamList  @14:13
+│  │  └── Param a  @14:13
+│  │     ├── Type real  @14:13
+│  │     └── DimList  @14:18
+│  └── Block  @14:21
+│     ├── VarDecl width  @15:5
+│     │  ├── Type real  @15:5
+│     │  ├── DimList  @15:14
+│     │  └── Ident a  @15:18  -> parameter
+│     ├── Block  @16:5
+│     │  ├── VarDecl inner  @17:9
+│     │  │  ├── Type real  @17:9
+│     │  │  ├── DimList  @17:18
+│     │  │  └── BinOp *  @17:28
+│     │  │     ├── Ident width  @17:22  -> variable
+│     │  │     └── IntLit 2  @17:30
+│     │  └── Assign =  @18:15
+│     │     ├── Ident width  @18:9  -> variable
+│     │     └── Ident inner  @18:17  -> variable
+│     ├── Block  @20:5
+│     │  ├── VarDecl inner  @21:9
+│     │  │  ├── Type real  @21:9
+│     │  │  ├── DimList  @21:18
+│     │  │  └── BinOp +  @21:28
+│     │  │     ├── Ident width  @21:22  -> variable
+│     │  │     └── IntLit 1  @21:30
+│     │  └── Assign =  @22:15
+│     │     ├── Ident width  @22:9  -> variable
+│     │     └── Ident inner  @22:17  -> variable
+│     ├── For  @24:5
+│     │  ├── VarDecl j  @24:10
+│     │  │  ├── Type int  @24:10
+│     │  │  ├── DimList  @24:14
+│     │  │  └── IntLit 0  @24:18
+│     │  ├── BinOp <  @24:23
+│     │  │  ├── Ident j  @24:21  -> variable
+│     │  │  └── IntLit 3  @24:25
+│     │  ├── Assign =  @24:30
+│     │  │  ├── Ident j  @24:28  -> variable
+│     │  │  └── BinOp +  @24:34
+│     │  │     ├── Ident j  @24:32  -> variable
+│     │  │     └── IntLit 1  @24:36
+│     │  └── Block  @24:39
+│     │     └── Assign =  @25:15
+│     │        ├── Ident width  @25:9  -> variable
+│     │        └── BinOp +  @25:23
+│     │           ├── Ident width  @25:17  -> variable
+│     │           └── Ident j  @25:25  -> variable
+│     ├── For  @27:5
+│     │  ├── VarDecl j  @27:10
+│     │  │  ├── Type int  @27:10
+│     │  │  ├── DimList  @27:14
+│     │  │  └── IntLit 0  @27:18
+│     │  ├── BinOp <  @27:23
+│     │  │  ├── Ident j  @27:21  -> variable
+│     │  │  └── IntLit 2  @27:25
+│     │  ├── Assign =  @27:30
+│     │  │  ├── Ident j  @27:28  -> variable
+│     │  │  └── BinOp +  @27:34
+│     │  │     ├── Ident j  @27:32  -> variable
+│     │  │     └── IntLit 1  @27:36
+│     │  └── Block  @27:39
+│     │     ├── VarDecl k  @28:9
+│     │     │  ├── Type real  @28:9
+│     │     │  ├── DimList  @28:14
+│     │     │  └── Ident j  @28:18  -> variable
+│     │     └── Assign =  @29:15
+│     │        ├── Ident width  @29:9  -> variable
+│     │        └── BinOp +  @29:23
+│     │           ├── Ident width  @29:17  -> variable
+│     │           └── Ident k  @29:25  -> variable
+│     └── Return  @31:5
+│        └── BinOp +  @31:42
+│           ├── BinOp +  @31:18
+│           │  ├── Ident width  @31:12  -> variable
+│           │  └── Call gaussian  @31:20  -> function
+│           │     └── ArgList  @31:29
+│           │        ├── Ident a  @31:29  -> parameter
+│           │        ├── RealLit 0  @31:32
+│           │        └── RealLit 1  @31:37
+│           └── Ident mass  @31:44  -> variable
+├── Initial V  @34:1  -> field
+│  ├── InitParams  @34:11
+│  │  └── InitParam x  @34:11  -> coordinate
+│  └── BinOp *  @34:26
+│     ├── Call smooth  @34:16  -> function
+│     │  └── ArgList  @34:23
+│     │     └── Ident x  @34:23  -> coordinate
+│     └── RealLit 0  @34:28
+├── Equation TISE  @36:1
+│  ├── BinOp +  @37:50
+│  │  ├── BinOp *  @37:33
+│  │  │  ├── UnOp -  @37:5
+│  │  │  │  └── BinOp /  @37:19
+│  │  │  │     ├── BinOp *  @37:12
+│  │  │  │     │  ├── Ident hbar  @37:7  -> variable
+│  │  │  │     │  └── Ident hbar  @37:14  -> variable
+│  │  │  │     └── BinOp *  @37:24
+│  │  │  │        ├── IntLit 2  @37:22
+│  │  │  │        └── Ident mass  @37:26  -> variable
+│  │  │  └── Call laplacian  @37:35
+│  │  │     └── ArgList  @37:45
+│  │  │        └── Ident psi  @37:45  -> field
+│  │  └── BinOp *  @37:54
+│  │     ├── Ident V  @37:52  -> field
+│  │     └── Ident psi  @37:56  -> field
+│  └── BinOp *  @37:64
+│     ├── Ident E  @37:62  -> eigenvalue
+│     └── Ident psi  @37:66  -> field
+├── Boundary psi  @40:1  -> field
+│  └── BndDirichlet  @41:5
+│     └── RealLit 0  @41:15
+├── Operator H  @44:1
+│  └── BinOp +  @44:28
+│     ├── Call kinetic  @44:14
+│     │  └── ArgList  @44:22
+│     │     └── Ident mass  @44:22  -> variable
+│     └── Call potential  @44:30
+│        └── ArgList  @44:40
+│           └── Ident V  @44:40  -> field
+├── Operator S  @45:1
+│  └── Ident sigma_z  @45:14  -> Pauli operator
+└── Observable energy  @46:1
+   └── Call expectation  @46:21
+      └── ArgList  @46:33
+         ├── Ident H  @46:33  -> operator
+         └── Ident psi  @46:36  -> field
+
+Program record
+  units: natural
+  axes (1):
+    x = [0, 0] step 0, 0 points
+  fields (2):
+    psi : complex[1]  dim [1]  initial: no
+    V : real[1]  dim [1]  initial: yes
+  equation: TISE
+  boundary: dirichlet on psi, value 0
+  time: none
+  operators (2): H S
+  observables (1): energy(scalar)

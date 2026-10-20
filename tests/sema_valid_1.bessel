@@ -1,0 +1,46 @@
+domain x = [0, 10] step 0.5;
+
+real hbar = 1.0;
+real mass = 1.0;
+real width = 2.0;
+
+field psi : complex;
+field V : real;
+
+real gaussian(real x, real center, real width) {
+    return exp(-(x - center)^2 / (2 * width^2));
+}
+
+real smooth(real a) {
+    real width = a;
+    {
+        real inner = width * 2;
+        width = inner;
+    }
+    {
+        real inner = width + 1;
+        width = inner;
+    }
+    for (int j = 0; j < 3; j = j + 1) {
+        width = width + j;
+    }
+    for (int j = 0; j < 2; j = j + 1) {
+        real k = j;
+        width = width + k;
+    }
+    return width + gaussian(a, 0.0, 1.0) + mass;
+}
+
+initial V(x) = smooth(x) * 0.0;
+
+equation TISE {
+    -(hbar * hbar / (2 * mass)) * laplacian(psi) + V * psi = E * psi;
+}
+
+boundary psi {
+    dirichlet(0.0);
+}
+
+operator H = kinetic(mass) + potential(V);
+operator S = sigma_z;
+observable energy = expectation(H, psi);
