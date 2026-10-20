@@ -1,0 +1,41 @@
+CC = gcc
+BISON  = bison
+FLEX = flex
+
+SRC = src
+BUILD = build
+
+CFLAGS = -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -I$(SRC) -I$(BUILD)
+HDRS = $(addprefix $(SRC)/, ast.h ast_expr.h ast_decl.h ast_stmt.h ast_phys.h ast_op.h)
+OBJS = $(addprefix $(BUILD)/, main.o ast.o ast_expr.o bessel_parser.tab.o lex.yy.o)
+
+$(BUILD)/bessel: $(OBJS)
+	$(CC) $(CFLAGS) -o $@ $(OBJS)
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/bessel_parser.tab.c: $(SRC)/bessel_parser.y | $(BUILD)
+	$(BISON) -d -Wall -o $@ $<
+
+$(BUILD)/bessel_parser.tab.h: $(BUILD)/bessel_parser.tab.c
+
+$(BUILD)/lex.yy.c: $(SRC)/bessel_lexer.l $(BUILD)/bessel_parser.tab.h
+	$(FLEX) -o $@ $<
+
+$(BUILD)/%.o: $(SRC)/%.c | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/%.o: $(BUILD)/%.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/main.o: $(SRC)/main.c $(BUILD)/bessel_parser.tab.h $(HDRS)
+$(BUILD)/ast.o: $(SRC)/ast.c $(SRC)/ast.h
+$(BUILD)/ast_expr.o: $(SRC)/ast_expr.c $(SRC)/ast_expr.h $(SRC)/ast.h
+$(BUILD)/bessel_parser.tab.o: $(BUILD)/bessel_parser.tab.c $(HDRS)
+$(BUILD)/lex.yy.o: $(BUILD)/lex.yy.c $(BUILD)/bessel_parser.tab.h $(SRC)/ast.h
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: clean
