@@ -1,0 +1,8 @@
+real a = 5 @ (parsec);
+real b = 5 @ (m);
+real c = b @ (m);
+real d = (b + 1.0) @ (s);
+real e = ELECTRON_MASS @ (m);
+real f = true @ (m);
+real h = PI @ (m);
+real k = 2 @ (kg*foo);

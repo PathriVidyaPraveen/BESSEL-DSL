@@ -1,0 +1,3 @@
+real a = PI;
+real b = 2.0 * SQRT_2;
+real c = EULER_CONSTANT;

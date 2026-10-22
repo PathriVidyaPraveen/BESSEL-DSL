@@ -1,23 +1,23 @@
 #include <string.h>
 #include "sema.h"
 
-int sema_scan_unit_mode(SemaCtx *ctx, Node *program){
-    (void)ctx; (void)program;
-    return 0;
-}
+// int sema_scan_unit_mode(SemaCtx *ctx, Node *program){
+//     (void)ctx; (void)program;
+//     return 0;
+// }
 
-const char *type_to_string(const Type *t, char *buf, size_t size){
-    (void)t;
-    if(size > 0){
-        strncpy(buf, "?", size - 1); buf[size - 1] = '\0';
-    }
-    return buf;
-}
+// const char *type_to_string(const Type *t, char *buf, size_t size){
+//     (void)t;
+//     if(size > 0){
+//         strncpy(buf, "?", size - 1); buf[size - 1] = '\0';
+//     }
+//     return buf;
+// }
 
-int sema_type_field_info(const Type *t, const char **scalar, int *arity, double dim[7]){
-    (void)t; (void)scalar; (void)arity; (void)dim;
-    return 0;
-}
+// int sema_type_field_info(const Type *t, const char **scalar, int *arity, double dim[7]){
+//     (void)t; (void)scalar; (void)arity; (void)dim;
+//     return 0;
+// }
 
 
 
@@ -30,8 +30,13 @@ Type *sema_check_expr(SemaCtx *ctx, Node *e){
     case K_CALL: 
         if (!sema_is_builtin_call(e->sval)) sema_resolve(ctx, e->sval, e);
         break;
-    case K_UNIT:
+        
     case K_CONST:
+        return sema_check_const(ctx, e);
+    case K_ANNOT:
+        return sema_check_annot(ctx, e);
+
+    case K_UNIT:
     case K_STRING_LIT:
         return NULL;
     default:

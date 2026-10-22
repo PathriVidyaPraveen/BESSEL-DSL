@@ -1,18 +1,18 @@
-tests/sema_errors.bessel:6:1: error: redeclaration of 'a' (previously declared as a variable at 5:1)
-tests/sema_errors.bessel:7:1: error: redeclaration of 'x' (previously declared as a coordinate at 1:1)
-tests/sema_errors.bessel:8:1: error: 'i' is predefined (imaginary unit) and cannot be redeclared
-tests/sema_errors.bessel:9:1: error: 'time' is reserved and cannot be used as a name (BESSEL has no time variable)
-tests/sema_errors.bessel:10:10: error: 'c' is used before its declaration at 11:1; forward references are not allowed
-tests/sema_errors.bessel:12:10: error: 'd' is used in its own declaration
-tests/sema_errors.bessel:19:5: error: redeclaration of 'q' (previously declared as a variable at 18:5)
-tests/sema_errors.bessel:20:16: error: field 'psi' is not visible inside a function body
-tests/sema_errors.bessel:20:22: error: coordinate 'x' is not visible inside a function body
-tests/sema_errors.bessel:20:26: error: undeclared name 'undefined_name'
-tests/sema_errors.bessel:20:43: error: recursive call to 'f' is not allowed
-tests/sema_errors.bessel:23:16: error: redeclaration of 'p' (previously declared as a parameter at 23:8)
-tests/sema_errors.bessel:34:16: error: undeclared name 'inner'
-tests/sema_errors.bessel:34:24: error: undeclared name 'j'
-tests/sema_errors.bessel:37:22: error: 't' is reserved; BESSEL has no time variable in expressions
-tests/sema_errors.bessel:40:74: error: 'E' can only be used inside a TISE equation body
-tests/sema_errors.bessel:46:16: error: operator 'S' is not visible inside a function body
-tests/sema_errors.bessel: 17 semantic error(s)
+tests/sema_errors_1.bessel:6:1: error: redeclaration of 'a' (previously declared as a variable at 5:1)
+tests/sema_errors_1.bessel:7:1: error: redeclaration of 'x' (previously declared as a coordinate at 1:1)
+tests/sema_errors_1.bessel:8:1: error: 'i' is predefined (imaginary unit) and cannot be redeclared
+tests/sema_errors_1.bessel:9:1: error: 'time' is reserved and cannot be used as a name (BESSEL has no time variable)
+tests/sema_errors_1.bessel:10:10: error: 'c' is used before its declaration at 11:1; forward references are not allowed
+tests/sema_errors_1.bessel:12:10: error: 'd' is used in its own declaration
+tests/sema_errors_1.bessel:19:5: error: redeclaration of 'q' (previously declared as a variable at 18:5)
+tests/sema_errors_1.bessel:20:16: error: field 'psi' is not visible inside a function body
+tests/sema_errors_1.bessel:20:22: error: coordinate 'x' is not visible inside a function body
+tests/sema_errors_1.bessel:20:26: error: undeclared name 'undefined_name'
+tests/sema_errors_1.bessel:20:43: error: recursive call to 'f' is not allowed
+tests/sema_errors_1.bessel:23:16: error: redeclaration of 'p' (previously declared as a parameter at 23:8)
+tests/sema_errors_1.bessel:34:16: error: undeclared name 'inner'
+tests/sema_errors_1.bessel:34:24: error: undeclared name 'j'
+tests/sema_errors_1.bessel:37:22: error: 't' is reserved; BESSEL has no time variable in expressions
+tests/sema_errors_1.bessel:40:74: error: 'E' can only be used inside a TISE equation body
+tests/sema_errors_1.bessel:46:16: error: operator 'S' is not visible inside a function body
+tests/sema_errors_1.bessel: 17 semantic error(s)

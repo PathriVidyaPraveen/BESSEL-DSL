@@ -257,4 +257,88 @@ Type *sema_check_operator(SemaCtx *ctx, Node *op);
 Type *sema_check_observable(SemaCtx *ctx, Node *obs);
 void  sema_record_fill_equation(SemaCtx *ctx, SemProgram *p);
 
+#define DIM_N 7
+// exponent vector with 7 SI base dimensions order is  M L T I Theta N J 
+
+typedef struct { double e[DIM_N]; } Dim;
+
+typedef enum { SC_NONE = 0, SC_INT, SC_REAL, SC_COMPLEX, SC_BOOL } ScalarKind;
+
+typedef enum {
+    TY_ERROR = 0,   
+    TY_VALUE,       
+    TY_ARRAY,
+    TY_FIELD,
+    TY_OPERATOR,
+    TY_FUNCTION
+
+} TypeKind;
+
+#define TYPE_MAX_RANK 8
+
+struct Type {
+    TypeKind   kind;
+    ScalarKind scalar;  // scalar type for value, or return type for functions
+    int        arity;   // this shows number of components, operator inputs or function parameters
+
+    Dim        dim;
+    int        rank;   
+    int        shape[TYPE_MAX_RANK];
+};
+
+// this stores the value and type informatino of a constant expression
+typedef struct {
+    ScalarKind scalar;
+    int64_t    i;        
+    double     re, im;   // real, imaginary parts of the value
+    Dim        dim;
+    int        zero_lit; // keep this 1 when the expression is literal zero like 0/0.0
+} ConstVal;
+
+// dimensions
+Dim dim_zero(void);
+Dim   dim_base(int idx);
+
+int  dim_is_zero(Dim d);
+int  dim_eq(Dim a,Dim b);
+
+Dim  dim_mul(Dim a,Dim b);
+Dim  dim_div(Dim a,Dim b);
+Dim  dim_pow(Dim a,double n);
+Dim  dim_sqrt(Dim a);
+
+const char *dim_to_string(Dim d,  char *buf, size_t size);
+
+//type constructors 
+Type *type_error(void);
+Type *type_scalar(SemaCtx *ctx, ScalarKind s, Dim d);
+Type *type_array(SemaCtx *ctx, ScalarKind s, Dim d, int rank, const int *shape);
+Type *type_field(SemaCtx *ctx, ScalarKind s, int arity, Dim d);
+Type *type_operator(SemaCtx *ctx, int arity, Dim d);
+Type *type_function(SemaCtx *ctx, ScalarKind ret, int nparams);
+
+int   type_is_error(const Type *t);
+int   type_equal(const Type *a, const Type *b);
+const char *scalar_name(ScalarKind s);
+
+// promotion rules:  int -> real -> complex
+int        sema_is_numeric_scalar(ScalarKind s);
+ScalarKind sema_promote(ScalarKind a, ScalarKind b);   
+int        sema_can_promote(ScalarKind from, ScalarKind to);
+int        sema_is_zero_literal(const Node *e);
+
+// checking whether two dimensions are compatible, literal zero cna match any dimension
+int        sema_dim_compatible(SemaCtx *ctx, Dim a, const Node *an, Dim b, const Node *bn);
+
+// units and constants 
+int   sema_eval_unit(SemaCtx *ctx, const Node *unit, double *scale, Dim *dim);
+int   sema_const_info(const char *name, double *value, Dim *dim);
+Type *sema_check_const(SemaCtx *ctx, Node *c);   /* K_CONST */
+Type *sema_check_annot(SemaCtx *ctx, Node *a);   /* K_ANNOT */
+
+// this is for compile-time evaluation, and it returns 1 if constant and 0 if not 
+int sema_const_eval(SemaCtx *ctx, Node *e, ConstVal *out);
+int sema_const_int (SemaCtx *ctx, Node *e, int64_t *out);
+int sema_const_real(SemaCtx *ctx, Node *e, double *out, Dim *dim); 
+
 #endif

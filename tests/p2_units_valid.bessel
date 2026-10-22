@@ -1,0 +1,12 @@
+real hbar   = REDUCED_PLANCK_CONSTANT @ (J*s);
+real mass   = ELECTRON_MASS @ (kg);
+real energy = 5 @ (eV);
+real k0     = 5e8 @ (1/m);
+real area   = 2 @ (m^2);
+real accel  = 3 @ (m/s^2);
+real c      = SPEED_OF_LIGHT @ (m/s);
+real kb     = BOLTZMANN_CONSTANT @ (J/K);
+real q      = ELEMENTARY_CHARGE @ (C);
+real na     = AVOGADRO_CONSTANT @ (1/mol);
+real eps0   = VACUUM_PERMITTIVITY @ (C^2/J/m);
+real mu0    = VACUUM_PERMEABILITY @ (kg*m/s^2/A^2);

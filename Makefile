@@ -9,13 +9,13 @@ CFLAGS = -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -I$(SRC) -I$(BUILD)
 
 HDRS = $(addprefix $(SRC)/, ast.h ast_expr.h ast_decl.h ast_stmt.h ast_phys.h ast_op.h)
 SEMA_HDRS = $(SRC)/sema.h $(HDRS)
-SEMA_OBJS = $(addprefix $(BUILD)/, sema.o sema_scope.o sema_stubs.o)
+SEMA_OBJS = $(addprefix $(BUILD)/, sema.o sema_scope.o sema_stubs.o sema_types.o)
 
 OBJS = $(addprefix $(BUILD)/, main.o ast.o ast_expr.o bessel_parser.tab.o lex.yy.o) \
        $(SEMA_OBJS)
 
 $(BUILD)/bessel: $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $(OBJS)
+	$(CC) $(CFLAGS) -o $@ $(OBJS) -lm
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -41,7 +41,14 @@ $(BUILD)/bessel_parser.tab.o: $(BUILD)/bessel_parser.tab.c $(HDRS)
 $(BUILD)/lex.yy.o: $(BUILD)/lex.yy.c $(BUILD)/bessel_parser.tab.h $(SRC)/ast.h
 $(SEMA_OBJS): $(SEMA_HDRS)
 
+test-p2: $(BUILD)/bessel
+	BIN=$(BUILD)/bessel sh tests/run_person2.sh
+	$(CC) $(CFLAGS) -o $(BUILD)/test_sema_types tests/test_sema_types.c \
+	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o) -lm
+	$(BUILD)/test_sema_types
+
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: clean
+.PHONY: clean test-p2
