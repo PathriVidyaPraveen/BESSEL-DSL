@@ -25,6 +25,7 @@ n=$(echo "$out" | grep -c 'error:')
 u=$(echo "$out" | grep -c 'unknown unit')
 o=$(echo "$out" | grep -c "can only be applied")
 m=$(echo "$out" | grep -c 'does not match')
-[ $rc -eq 3 ] && [ "$n" -eq 7 ] && [ "$u" -eq 2 ] && [ "$o" -eq 3 ] && [ "$m" -eq 2 ] \
+dm=$(echo "$out" | grep -c 'dimension mismatch in +')
+[ $rc -eq 3 ] && [ "$n" -eq 8 ] && [ "$u" -eq 2 ] && [ "$o" -eq 3 ] && [ "$m" -eq 2 ] && [ "$dm" -eq 1 ]\
   && ok errors || { echo "  rc=$rc errors=$n unit=$u only=$o mismatch=$m"; bad errors; }
 exit $fail

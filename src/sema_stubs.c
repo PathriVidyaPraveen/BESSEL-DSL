@@ -21,32 +21,32 @@
 
 
 
-Type *sema_check_expr(SemaCtx *ctx, Node *e){
-    if (!e) return NULL;
-    switch (e->kind){
-    case K_IDENT:
-        sema_resolve(ctx, e->sval, e);
-        return NULL;
-    case K_CALL: 
-        if (!sema_is_builtin_call(e->sval)) sema_resolve(ctx, e->sval, e);
-        break;
+// Type *sema_check_expr(SemaCtx *ctx, Node *e){
+//     if (!e) return NULL;
+//     switch (e->kind){
+//     case K_IDENT:
+//         sema_resolve(ctx, e->sval, e);
+//         return NULL;
+//     case K_CALL: 
+//         if (!sema_is_builtin_call(e->sval)) sema_resolve(ctx, e->sval, e);
+//         break;
         
-    case K_CONST:
-        return sema_check_const(ctx, e);
-    case K_ANNOT:
-        return sema_check_annot(ctx, e);
+//     case K_CONST:
+//         return sema_check_const(ctx, e);
+//     case K_ANNOT:
+//         return sema_check_annot(ctx, e);
 
-    case K_UNIT:
-    case K_STRING_LIT:
-        return NULL;
-    default:
-        break;
-    }
-    for(int k = 0; k < e->nkids; k++){
-        sema_check_expr(ctx, e->kids[k]);
-    }
-    return NULL;
-}
+//     case K_UNIT:
+//     case K_STRING_LIT:
+//         return NULL;
+//     default:
+//         break;
+//     }
+//     for(int k = 0; k < e->nkids; k++){
+//         sema_check_expr(ctx, e->kids[k]);
+//     }
+//     return NULL;
+// }
 
 
 static void walk_decl_parts(SemaCtx *ctx, Node *decl){
@@ -183,4 +183,47 @@ Type *sema_check_observable(SemaCtx *ctx, Node *obs){
 
 void sema_record_fill_equation(SemaCtx *ctx, SemProgram *p){
     (void)ctx; (void)p;
+}
+
+Type *sema_operator_binop(SemaCtx *ctx, Node *at, const char *op, Type *lt, Type *rt){
+    int lo = lt->kind == TY_OPERATOR, ro = rt->kind == TY_OPERATOR;
+    int arity = lo ? lt->arity : 0;
+    if (ro && rt->arity) {
+        if (arity && arity != rt->arity) {
+            sema_error(ctx, at, "operator arity mismatch in '%s': %d vs %d", op, arity, rt->arity);
+            return type_error();
+        }
+        arity = rt->arity;
+    }
+    if (op[0] == '+' || op[0] == '-') {
+        if (lo && ro) return type_operator(ctx, arity, lt->dim);
+        sema_error(ctx, at, "an operator can only be added to or subtracted from another operator");
+        return type_error();
+    }
+    
+    if (lo && ro) return type_operator(ctx, arity, dim_mul(lt->dim, rt->dim));
+    if (lo && rt->kind == TY_VALUE) return type_operator(ctx, arity, dim_mul(lt->dim, rt->dim));
+    if (ro && lt->kind == TY_VALUE) return type_operator(ctx, arity, dim_mul(lt->dim, rt->dim));
+    if (lo && rt->kind == TY_FIELD) {
+        if (lt->arity && lt->arity != rt->arity) {
+            sema_error(ctx, at, "operator expects arity %d, field has arity %d", lt->arity, rt->arity);
+            return type_error();
+        }
+        return type_field(ctx, SC_COMPLEX, rt->arity, dim_mul(lt->dim, rt->dim));
+    }
+    sema_error(ctx, at, "invalid operands to '*' for an operator");
+    return type_error();
+}
+
+
+Type *sema_check_operator_builtin(SemaCtx *ctx, Node *call, Type **argt, int nargs){
+    (void)argt; (void)nargs;
+    if (strcmp(call->sval, "expectation") == 0)
+        return type_scalar(ctx, SC_COMPLEX, dim_zero());
+    return type_operator(ctx, 0, dim_zero());
+}
+
+Type *sema_check_user_call(SemaCtx *ctx, Node *funcdef, Type **argt, int nargs, Node *call){
+    (void)argt; (void)nargs; (void)call;
+    return type_scalar(ctx, sema_scalar_from_name(funcdef->kids[0]->sval), dim_zero());
 }

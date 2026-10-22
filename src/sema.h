@@ -341,4 +341,10 @@ int sema_const_eval(SemaCtx *ctx, Node *e, ConstVal *out);
 int sema_const_int (SemaCtx *ctx, Node *e, int64_t *out);
 int sema_const_real(SemaCtx *ctx, Node *e, double *out, Dim *dim); 
 
+// Convert scalar type names and check binary operators, built-in operator calls, and user-defined function calls
+ScalarKind sema_scalar_from_name(const char *name);
+Type *sema_operator_binop(SemaCtx *ctx, Node *at, const char *op, Type *lt, Type *rt);          
+Type *sema_check_operator_builtin(SemaCtx *ctx, Node *call, Type **argt, int nargs);            
+Type *sema_check_user_call(SemaCtx *ctx, Node *funcdef, Type **argt, int nargs, Node *call);    
+
 #endif

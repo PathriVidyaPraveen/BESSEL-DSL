@@ -1,0 +1,22 @@
+real gaussian(real x, real c, real w) {
+    return x;
+}
+
+int  a1 = 7 / 0;                         // integer division by zero
+real a2 = 5.0 % 2;                       // % is int-only
+bool a3 = i < 2;                         // ordering comparison on complex
+real a4 = 1 + true;                      // bool is not a number
+real a5 = nope + 1.0;                    // undeclared name
+int  a6 = 3;
+real a7 = a6[0];                         // indexing a scalar
+real arr[3];
+real a8 = arr[1.5];                      // index must be int
+real a9 = arr[3];                        // out of bounds
+bool b1 = 1 && 2;                        // && needs bool
+real b2 = abs(1.0, 2.0);                 // wrong argument count
+real b3 = floor(i);                      // floor of complex
+real b4 = ddt(1.0);                      // ddt outside an equation body
+real b5 = integrate(1.0);                // integrate needs a field
+real b6 = gaussian(1.0, 2.0);            // user function: too few arguments
+real b7 = gaussian(1.0, true, 2.0);      // user function: bool for real
+bool b8 = !1;                            // ! needs bool
