@@ -49,72 +49,65 @@
 // }
 
 
-static void walk_decl_parts(SemaCtx *ctx, Node *decl){
-    for(int k = 0; k < decl->nkids; k++){
-        Node *part = decl->kids[k];
-        if (part->kind == K_TYPE || part->kind == K_EMPTY) continue;
-        sema_check_expr(ctx, part); 
-    }
-}
 
-Type *sema_check_var_decl(SemaCtx *ctx, Node *decl){
-    walk_decl_parts(ctx, decl); 
-    return NULL;
-}
+// Type *sema_check_var_decl(SemaCtx *ctx, Node *decl){
+//     walk_decl_parts(ctx, decl); 
+//     return NULL;
+// }
 
-Type *sema_check_func_def(SemaCtx *ctx, Node *fn) {
-    Node *params = fn->kids[1];
-    Node *body   = fn->kids[2];
-    sema_begin_function(ctx, fn);
-    for(int k = 0; k < params->nkids; k++){
-        Node *p = params->kids[k];
-        walk_decl_parts(ctx, p);
-        sema_declare(ctx, p->sval, SYM_PARAM, p, NULL);
-    }
-    for(int k = 0; k < body->nkids; k++){
-        sema_check_stmt(ctx, body->kids[k]);
-    }
-    sema_end_function(ctx);
-    return NULL;
-}
+// Type *sema_check_func_def(SemaCtx *ctx, Node *fn) {
+//     Node *params = fn->kids[1];
+//     Node *body   = fn->kids[2];
+//     sema_begin_function(ctx, fn);
+//     for(int k = 0; k < params->nkids; k++){
+//         Node *p = params->kids[k];
+//         walk_decl_parts(ctx, p);
+//         sema_declare(ctx, p->sval, SYM_PARAM, p, NULL);
+//     }
+//     for(int k = 0; k < body->nkids; k++){
+//         sema_check_stmt(ctx, body->kids[k]);
+//     }
+//     sema_end_function(ctx);
+//     return NULL;
+// }
 
-void sema_check_stmt(SemaCtx *ctx, Node *s){
-    if (!s) return;
-    switch (s->kind){
-    case K_BLOCK:
-        sema_scope_push(ctx, SCOPE_BLOCK);
-        for (int k = 0; k < s->nkids; k++) sema_check_stmt(ctx, s->kids[k]);
-        sema_scope_pop(ctx);
-        break;
-    case K_VAR_DECL:
-        sema_check_var_decl(ctx, s);
-        sema_declare(ctx, s->sval, SYM_VAR, s, NULL);
-        break;
-    case K_FOR:
-        sema_scope_push(ctx, SCOPE_FOR);
-        sema_check_stmt(ctx, s->kids[0]);
-        sema_check_expr(ctx, s->kids[1]);
-        sema_check_stmt(ctx, s->kids[2]);
-        sema_check_stmt(ctx, s->kids[3]);
-        sema_scope_pop(ctx);
-        break;
-    case K_IF: case K_WHILE: case K_DO_WHILE:
-        for (int k = 0; k < s->nkids; k++) {
-            Node *c = s->kids[k];
-            int is_stmt = (s->kind == K_IF) ? (k > 0): (s->kind == K_WHILE) ? (k == 1) : (k == 0);
-            if (is_stmt) sema_check_stmt(ctx, c);
-            else sema_check_expr(ctx, c);
-        }
-        break;
-    case K_EMPTY: case NK_ERROR:
-        break;
-    default: 
-        for (int k = 0; k < s->nkids; k++) {
-            sema_check_expr(ctx, s->kids[k]);
-        }
-        break;
-    }
-}
+// void sema_check_stmt(SemaCtx *ctx, Node *s){
+//     if (!s) return;
+//     switch (s->kind){
+//     case K_BLOCK:
+//         sema_scope_push(ctx, SCOPE_BLOCK);
+//         for (int k = 0; k < s->nkids; k++) sema_check_stmt(ctx, s->kids[k]);
+//         sema_scope_pop(ctx);
+//         break;
+//     case K_VAR_DECL:
+//         sema_check_var_decl(ctx, s);
+//         sema_declare(ctx, s->sval, SYM_VAR, s, NULL);
+//         break;
+//     case K_FOR:
+//         sema_scope_push(ctx, SCOPE_FOR);
+//         sema_check_stmt(ctx, s->kids[0]);
+//         sema_check_expr(ctx, s->kids[1]);
+//         sema_check_stmt(ctx, s->kids[2]);
+//         sema_check_stmt(ctx, s->kids[3]);
+//         sema_scope_pop(ctx);
+//         break;
+//     case K_IF: case K_WHILE: case K_DO_WHILE:
+//         for (int k = 0; k < s->nkids; k++) {
+//             Node *c = s->kids[k];
+//             int is_stmt = (s->kind == K_IF) ? (k > 0): (s->kind == K_WHILE) ? (k == 1) : (k == 0);
+//             if (is_stmt) sema_check_stmt(ctx, c);
+//             else sema_check_expr(ctx, c);
+//         }
+//         break;
+//     case K_EMPTY: case NK_ERROR:
+//         break;
+//     default: 
+//         for (int k = 0; k < s->nkids; k++) {
+//             sema_check_expr(ctx, s->kids[k]);
+//         }
+//         break;
+//     }
+// }
 
 static void resolve_field_name(SemaCtx *ctx, Node *n){
     sema_resolve(ctx, n->sval, n);
@@ -223,7 +216,7 @@ Type *sema_check_operator_builtin(SemaCtx *ctx, Node *call, Type **argt, int nar
     return type_operator(ctx, 0, dim_zero());
 }
 
-Type *sema_check_user_call(SemaCtx *ctx, Node *funcdef, Type **argt, int nargs, Node *call){
-    (void)argt; (void)nargs; (void)call;
-    return type_scalar(ctx, sema_scalar_from_name(funcdef->kids[0]->sval), dim_zero());
-}
+// Type *sema_check_user_call(SemaCtx *ctx, Node *funcdef, Type **argt, int nargs, Node *call){
+//     (void)argt; (void)nargs; (void)call;
+//     return type_scalar(ctx, sema_scalar_from_name(funcdef->kids[0]->sval), dim_zero());
+// }

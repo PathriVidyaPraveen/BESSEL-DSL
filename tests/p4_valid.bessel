@@ -1,0 +1,55 @@
+int global_count = 0;
+real global_value = 2.5;
+bool global_flag = true;
+
+real add_values(real a, real b) {
+    real result = a + b;
+    return result;
+}
+
+int choose_value(bool condition, int a, int b) {
+    if (condition) {
+        return a;
+    } else {
+        return b;
+    }
+}
+
+real array_test() {
+    int count = 3;
+    real values[3] = {1.0, 2.0, 3.0};
+    real result = values[0];
+    values[1] = 4.0;
+    values[2] += 1.0;
+    result *= 2.0;
+    result /= 2.0;
+    result -= 1.0;
+    return result;
+}
+
+int loop_test() {
+    int idx = 0;
+    int total = 0;
+    if (true) {
+        total += 1;
+    } else {
+        total -= 1;
+    }
+    for (idx = 0; idx < 3; idx += 1) {
+        total += idx;
+    }
+    while (idx < 5) {
+        idx += 1;
+    }
+    do {
+        total += 1;
+    } while (false);
+    return total;
+}
+
+real call_test() {
+    real x = add_values(1.0, 2.0);
+    int y = choose_value(true, 10, 20);
+    real z = array_test();
+    return x + z + y;
+}

@@ -136,8 +136,10 @@ static void setup(void) {
         Node *params = lst(K_PARAM_LIST, "ParamList", L);
         const char *pn[3] = { "x", "c", "w" };
         for (int k = 0; k < 3; k++) lst_add(params, dc_param(ex_strdup(pn[k]), L, dc_type("real", L), lst(K_DIM_LIST, "DimList", L)));
+        Node *body = lst(K_BLOCK, "Block", L);
+        lst_add(body, nd1(K_RETURN, "Return", L, ID("x")));
         sema_declare(ctx, "gaussian", SYM_FUNC,
-                     dc_func_def(ex_strdup("gaussian"), L, dc_type("real", L), params, lst(K_BLOCK, "Block", L)), NULL);
+                     dc_func_def(ex_strdup("gaussian"), L, dc_type("real", L), params, body), NULL);
     }
     // function real dot(real v[3]) 
     {

@@ -1,0 +1,58 @@
+int bad_scalar = true;
+int bad_size[2 + 1];
+real missing_init[3];
+int bad_array[2] = {1, 2, 3};
+int counter = 0;
+bool flag = true;
+
+int bad_return_type() {
+    return true;
+}
+
+int missing_return_value() {
+    return;
+}
+
+int missing_branch_return(bool condition) {
+    if (condition) {
+        return 1;
+    }
+}
+
+int bad_if_condition() {
+    if (1) {
+        return 1;
+    }
+    return 0;
+}
+
+int bad_while_condition() {
+    while (3) {
+        counter += 1;
+    }
+    return counter;
+}
+
+real needs_real(real value) {
+    return value;
+}
+
+real bad_call() {
+    return needs_real(true, 2.0);
+}
+
+int impure_function() {
+    print(counter);
+    needs_real(1.0);
+    return counter;
+}
+
+int global_write() {
+    counter = 5;
+    return counter;
+}
+
+int array_parameter_write(int values[3]) {
+    values[0] = 10;
+    return 0;
+}
