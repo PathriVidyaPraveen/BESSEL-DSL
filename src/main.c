@@ -9,16 +9,21 @@
 const char *g_filename = "<input>";
 
 static void usage(const char *prog){
-    fprintf(stderr,"Usage: %s [--parse-only] <input.bessel>\n", prog);
+    fprintf(stderr,"Usage: %s [--parse-only] [--no-program-checks] <input.bessel>\n", prog);
 }
 
 int main(int argc, char **argv){
     const char *prog = argc > 0 ? argv[0] : "bessel";
     const char *path = NULL;
     int parse_only = 0;
+    int no_program_checks = 0;
     for(int k = 1; k < argc; k++){
         if(strcmp(argv[k], "--parse-only") == 0){
             parse_only = 1;
+        }
+        else if(strcmp(argv[k], "--no-program-checks") == 0){
+            // skip whole program rules, for declaration only test files
+            no_program_checks = 1;
         }
         else if(!path){
             path = argv[k];
@@ -52,6 +57,7 @@ int main(int argc, char **argv){
     }else{
         // semnatic analysis
         SemaCtx *ctx = sema_create(ast_root, g_filename);
+        ctx->skip_program_checks = no_program_checks;
         int errors = sema_run(ctx);
         if(errors == 0){
             sema_dump_typed_ast(ctx,stdout);

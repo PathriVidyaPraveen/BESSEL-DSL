@@ -36,7 +36,7 @@ check_diag() {
     fi
 }
 
-"$BIN" "$VALID" > /tmp/p4_valid.out 2>&1
+"$BIN" --no-program-checks "$VALID" > /tmp/p4_valid.out 2>&1
 rc=$?
 
 if [ "$rc" -eq 0 ]; then
@@ -98,7 +98,7 @@ check_ast 'units: natural' \
     "program metadata"
 
 
-"$BIN" "$INVALID" > /tmp/p4_errors.out 2>&1
+"$BIN" --no-program-checks "$INVALID" > /tmp/p4_errors.out 2>&1
 rc=$?
 
 if [ "$rc" -eq 3 ]; then

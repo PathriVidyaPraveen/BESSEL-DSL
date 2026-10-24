@@ -154,6 +154,7 @@ typedef struct SemaCtx {
     int errors; // no of reported semantic errors
     int warnings;
     int dimensioned; // result of unit mode scan
+    int skip_program_checks; // 1 skips pass3 whole program rules (unit test files)
     SemaContext context;
     Node *current_item;  // top level item
     const char *current_function;  // name of funcn checked

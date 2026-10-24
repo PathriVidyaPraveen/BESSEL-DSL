@@ -298,7 +298,9 @@ static void build_program(SemaCtx *ctx){
 int sema_run(SemaCtx *ctx){
     pass1_prescan(ctx);
     pass2_walk(ctx);
-    sema_program_checks(ctx);
+    if(!ctx->skip_program_checks){
+        sema_program_checks(ctx);
+    }
     if(ctx->errors == 0){
         build_program(ctx);
     }

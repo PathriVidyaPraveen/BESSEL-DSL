@@ -5,10 +5,10 @@ fail=0
 ok()  { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
-out=$($BIN tests/p2_natural_valid.bessel 2>&1); rc=$?
+out=$($BIN --no-program-checks tests/p2_natural_valid.bessel 2>&1); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -qF 'units: natural' && ok natural || bad natural
 
-out=$($BIN tests/p2_units_valid.bessel 2>&1); rc=$?
+out=$($BIN --no-program-checks tests/p2_units_valid.bessel 2>&1); rc=$?
 good=1
 [ $rc -eq 0 ] || good=0
 echo "$out" | grep -qF 'units: dimensioned (SI)' || good=0
@@ -20,7 +20,7 @@ for t in 'real [M^1 L^2 T^-1]' 'real [M^1]' 'real [M^1 L^2 T^-2]' 'real [L^-1]' 
 done
 [ $good -eq 1 ] && ok units_valid || bad units_valid
 
-out=$($BIN tests/p2_errors.bessel 2>&1); rc=$?
+out=$($BIN --no-program-checks tests/p2_errors.bessel 2>&1); rc=$?
 n=$(echo "$out" | grep -c 'error:')
 u=$(echo "$out" | grep -c 'unknown unit')
 o=$(echo "$out" | grep -c "can only be applied")
