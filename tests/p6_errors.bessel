@@ -1,0 +1,33 @@
+// error test: five independent equation/operator/observable errors
+domain x = [0, 10] step 0.1;
+
+real hbar = 1.0;
+real mass = 1.0;
+real g = 1.0;
+
+field psi : complex;
+field V : real;
+
+initial V(x) = 0.0;
+
+// error 1: TDSE with a nonlinear term (that makes it a GPE)
+equation TDSE {
+    i * hbar * ddt(psi) = -(hbar * hbar / (2 * mass)) * laplacian(psi)
+                          + g * abs(psi)^2 * psi;
+}
+
+boundary psi { periodic; }
+
+evolve psi { from 0.0; to 1.0; step 0.1; }
+
+operator H = kinetic(mass) + potential(V);
+operator Sz = sigma_z;
+
+// error 2: observable is a bare operator
+observable bad_op = H;
+// error 3: observable is a bare commutator (an operator)
+observable bad_comm = commutator(H, Sz);
+// error 4: expectation arity mismatch (Sz arity 2, psi arity 1)
+observable bad_arity = expectation(Sz, psi);
+// error 5: A * psi is not operator application
+observable bad_apply = integrate(H * psi);

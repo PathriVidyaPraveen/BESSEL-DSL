@@ -1,0 +1,39 @@
+// valid test: operators, observables, equation classification
+domain x = [-10, 10] step 0.05;
+
+real hbar = 1.0;
+real mass = 1.0;
+real omega = 1.0;
+
+field psi : complex;
+field V : real;
+
+real harmonic(real x) {
+    return 0.5 * mass * omega^2 * x^2;
+}
+
+initial V(x) = harmonic(x);
+
+equation TISE {
+    -(hbar * hbar / (2 * mass)) * laplacian(psi) + V * psi = E * psi;
+}
+
+boundary psi {
+    dirichlet(0.0);
+}
+
+symmetry V : even;
+
+operator T = kinetic(mass);        // built-in
+operator U = potential(V);         // built-in
+operator H = T + U;                // operator sum
+operator P = momentum();           // 1D built-in
+operator X = position();           // 1D built-in
+operator H2 = H * H;               // composition
+operator Hs = 2.0 * H;             // scaling
+operator C = commutator(H, P);     // commutator
+
+observable energy = expectation(H, psi);
+observable comm_HP = expectation(commutator(H, P), psi);
+observable density = abs(psi)^2;
+observable norm = integrate(abs(psi)^2);
