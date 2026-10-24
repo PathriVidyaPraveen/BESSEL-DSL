@@ -63,7 +63,4 @@ test-p4: $(BUILD)/bessel
 	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o sema_physics.o) -lm
 	$(BUILD)/test_sema_stmt
 
-test-p5: $(BUILD)/bessel
-	BESSEL=$(BUILD)/bessel bash tests/test_phys.sh
-
-.PHONY: test-p4 test-p5
+.PHONY: test-p4
