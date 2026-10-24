@@ -301,9 +301,30 @@ void sema_check_symmetry(SemaCtx *ctx, Node *s) {
 }
 
 
+/* psi name from a TISE right-hand side "E * psi" (or "psi * E") */
+static const char *tise_field(SemaCtx *ctx) {
+    if (ctx->equations.n != 1) return NULL;
+    Node *eq = ctx->equations.items[0];
+    if (!eq->sval || strcmp(eq->sval, "TISE") != 0) return NULL;
+    if (eq->nkids < 2) return NULL;
+    Node *rhs = eq->kids[1];
+    if (rhs->kind != K_BINOP || !rhs->sval || rhs->sval[0] != '*' || rhs->sval[1] != 0)
+        return NULL;
+    Node *a = rhs->kids[0], *b = rhs->kids[1], *psi = NULL;
+    if (a->kind == K_IDENT && a->sval && strcmp(a->sval, "E") == 0) psi = b;
+    else if (b->kind == K_IDENT && b->sval && strcmp(b->sval, "E") == 0) psi = a;
+    if (psi && psi->kind == K_IDENT && psi->sval) return psi->sval;
+    return NULL;
+}
+
 static const char *solved_field(SemaCtx *ctx) {
+    /* TDSE/GPE: the evolve names the governed field */
     if (ctx->evolves.n == 1 && ctx->evolves.items[0]->sval)
         return ctx->evolves.items[0]->sval;
+    /* TISE: the field multiplied by E on the right-hand side */
+    const char *t = tise_field(ctx);
+    if (t) return t;
+    /* fallback: the only field, if there is exactly one */
     if (ctx->fields.n == 1)
         return ctx->fields.items[0]->sval;
     return NULL;
