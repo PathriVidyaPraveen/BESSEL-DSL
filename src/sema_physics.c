@@ -1,46 +1,21 @@
-/* sema_phys.c : Person 5 - physics declarations and program-level checks.
- *
- * Provides the functions declared in sema.h:
- *   phys_check_domain, phys_check_field, phys_check_initial,
- *   phys_check_boundary, phys_check_evolve, phys_check_symmetry,
- *   phys_program_checks (pass 3), phys_record_fill_grid.
- */
 #include <math.h>
 #include <string.h>
 #include <stdint.h>
 
 #include "sema.h"
 
-/* ======================================================================
- * AST LAYOUT ASSUMPTIONS (verify against ast_phys.h / bessel_parser.y)
- *
- *  K_DOMAIN    sval = axis name; kids[0]=lo, kids[1]=hi, kids[2]=step
- *  K_FIELD     sval = name; K_TYPE kid (sval = scalar); K_DIM_LIST kid
- *              whose kids[0] is the K_INT_LIT arity (same as sema.c)
- *  K_INITIAL   sval = field name; kids[0] = list of axis identifiers
- *              (name in ->sval), last kid = value expression
- *  K_BOUNDARY  sval = field name; kids[0] = clause node
- *              K_BND_PERIODIC (no kids) | K_BND_DIRICHLET (kids[0]=value)
- *              | K_BND_ABSORB (kids = argument nodes, sval "width"/"strength",
- *                kids[0] of each = value expression)
- *  K_EVOLVE    sval = field name; kids[0]=from, kids[1]=to, kids[2]=step
- *  K_SYMMETRY  sval = field name
- * ====================================================================== */
-
 #define REL_TOL 1e-9
 
-/* ---------- small helpers ---------- */
 
 static const char *nm(const Node *n) { return n->sval ? n->sval : n->name; }
 
 static Dim dim_L(void) { return dim_base(1); }
 static Dim dim_T(void) { return dim_base(2); }
-static Dim dim_energy(void) {          /* M L^2 T^-2 */
+static Dim dim_energy(void) {          
     return dim_div(dim_mul(dim_base(0), dim_pow(dim_base(1), 2.0)),
                    dim_pow(dim_base(2), 2.0));
 }
 
-/* span/step must be a whole number within 1e-9 relative tolerance */
 static int whole_steps(double span, double step, long *m) {
     double q = span / step;
     double r = floor(q + 0.5);
@@ -50,13 +25,11 @@ static int whole_steps(double span, double step, long *m) {
     return 1;
 }
 
-/* a literal 0 matches any dimension */
 static int dim_ok(const Node *n, Dim have, Dim want) {
     return dim_eq(have, want) || sema_is_zero_literal(n);
 }
 
-/* Type-check e, then require a real scalar compile-time constant.
- * Reports errors; returns 1 on success. */
+
 static int phys_const(SemaCtx *ctx, Node *e, const char *what,
                       double *v, Dim *d) {
     Type *t = sema_check_expr(ctx, e);
@@ -72,7 +45,6 @@ static int phys_const(SemaCtx *ctx, Node *e, const char *what,
     return 1;
 }
 
-/* silent re-evaluation of something already checked */
 static int quiet_const(SemaCtx *ctx, Node *e, double *v, Dim *d) {
     return e && sema_const_real(ctx, e, v, d);
 }
@@ -103,9 +75,6 @@ static Node *absorb_arg(const Node *clause, const char *which) {
     return NULL;
 }
 
-/* ======================================================================
- * domain
- * ====================================================================== */
 
 Type *phys_check_domain(SemaCtx *ctx, Node *d) {
     const char *name = d->sval;
@@ -129,7 +98,7 @@ Type *phys_check_domain(SemaCtx *ctx, Node *d) {
 
     double a = v[0], b = v[1], s = v[2];
 
-    /* bounds and step share one dimension (a literal 0 is excepted) */
+    
     int same = dim_ok(d->kids[0], dm[0], dm[2]) && dim_ok(d->kids[1], dm[1], dm[2]);
     if (!same && !sema_is_zero_literal(d->kids[2]))
         same = 0;
@@ -155,13 +124,10 @@ Type *phys_check_domain(SemaCtx *ctx, Node *d) {
                    name, (b - a) / s);
         return type_error();
     }
-    /* coordinates are real scalars carrying the axis dimension */
     return type_scalar(ctx, SC_REAL, dm[2]);
 }
 
-/* ======================================================================
- * field
- * ====================================================================== */
+
 
 Type *phys_check_field(SemaCtx *ctx, Node *f) {
     const Node *tn = NULL, *dl = NULL;
@@ -191,9 +157,6 @@ Type *phys_check_field(SemaCtx *ctx, Node *f) {
     return type_field(ctx, sc, arity, dim_zero());
 }
 
-/* ======================================================================
- * initial
- * ====================================================================== */
 
 void phys_check_initial(SemaCtx *ctx, Node *in) {
     Symbol *f = lookup_field(ctx, in, in->sval, "initial");
@@ -202,7 +165,7 @@ void phys_check_initial(SemaCtx *ctx, Node *in) {
         sema_error(ctx, in, "field '%s' already has an initial", in->sval);
         return;
     }
-    f->has_initial = 1;   /* set early so one mistake does not cascade */
+    f->has_initial = 1;   
 
     if (in->nkids < 2) {
         sema_error(ctx, in, "initial for '%s' needs arguments and a value", in->sval);
@@ -211,7 +174,6 @@ void phys_check_initial(SemaCtx *ctx, Node *in) {
     Node *args = in->kids[0];
     Node *expr = in->kids[in->nkids - 1];
 
-    /* arguments are exactly the spatial axes, in declaration order */
     int bad = 0;
     if (args->nkids != ctx->domains.n) {
         sema_error(ctx, args, "initial for '%s' must take exactly the %d spatial "
@@ -250,12 +212,9 @@ void phys_check_initial(SemaCtx *ctx, Node *in) {
                    in->sval, arity, f->type->arity);
         return;
     }
-    f->type->dim = t->dim;     /* the initial sets the field's dimension */
+    f->type->dim = t->dim;    
 }
 
-/* ======================================================================
- * boundary
- * ====================================================================== */
 
 void phys_check_boundary(SemaCtx *ctx, Node *b) {
     if (!lookup_field(ctx, b, b->sval, "boundary")) return;
@@ -269,8 +228,6 @@ void phys_check_boundary(SemaCtx *ctx, Node *b) {
 
     case K_BND_DIRICHLET:
         if (c->nkids < 1) { sema_error(ctx, c, "dirichlet needs a value"); break; }
-        /* constant scalar; its dimension is checked in pass 3, once every
-           initial (which sets the field's dimension) has been seen */
         phys_const(ctx, c->kids[0], "dirichlet value", &v, &d);
         break;
 
@@ -313,9 +270,6 @@ void phys_check_boundary(SemaCtx *ctx, Node *b) {
     }
 }
 
-/* ======================================================================
- * evolve
- * ====================================================================== */
 
 void phys_check_evolve(SemaCtx *ctx, Node *e) {
     lookup_field(ctx, e, e->sval, "evolve");
@@ -343,23 +297,15 @@ void phys_check_evolve(SemaCtx *ctx, Node *e) {
                    (v[1] - v[0]) / v[2]);
 }
 
-/* ======================================================================
- * symmetry (advisory: only the name is checked)
- * ====================================================================== */
 
 void phys_check_symmetry(SemaCtx *ctx, Node *s) {
     lookup_field(ctx, s, s->sval, "symmetry");
 }
 
-/* ======================================================================
- * pass 3
- * ====================================================================== */
 
 static const char *solved_field(SemaCtx *ctx) {
-    /* TDSE/GPE: the evolve names the governed field */
     if (ctx->evolves.n == 1 && ctx->evolves.items[0]->sval)
         return ctx->evolves.items[0]->sval;
-    /* otherwise: the only declared field, if there is exactly one */
     if (ctx->fields.n == 1)
         return ctx->fields.items[0]->sval;
     return NULL;
@@ -369,7 +315,6 @@ static int before(const Node *a, const Node *b) {
     return a->line < b->line || (a->line == b->line && a->column < b->column);
 }
 
-/* record the earliest use of every field below n */
 static void collect_uses(SemaCtx *ctx, Node *n, Node **first) {
     Symbol *s = sema_get_symbol(ctx, n);
     if (s && s->kind == SYM_FIELD) {
@@ -396,8 +341,6 @@ static double shortest_domain(SemaCtx *ctx) {
 
 void phys_program_checks(SemaCtx *ctx) {
     Node *root = ctx->root;
-
-    /* exactly one equation */
     if (ctx->equations.n != 1)
         sema_error(ctx, ctx->equations.n > 1 ? ctx->equations.items[1] : root,
                    "program must contain exactly one equation (found %d)",
@@ -405,8 +348,6 @@ void phys_program_checks(SemaCtx *ctx) {
     const char *cls = ctx->equations.n ? ctx->equations.items[0]->sval : NULL;
     int tise = cls && !strcmp(cls, "TISE");
     const char *solved = solved_field(ctx);
-
-    /* evolve rules */
     if (tise) {
         for (int k = 0; k < ctx->evolves.n; k++)
             sema_error(ctx, ctx->evolves.items[k], "a TISE program must not have an evolve");
@@ -421,7 +362,6 @@ void phys_program_checks(SemaCtx *ctx) {
                        "evolve must name the governed field '%s'", solved);
     }
 
-    /* exactly one boundary for the solved field + class-dependent rules */
     if (solved) {
         int n = 0;
         Node *bn = NULL;
@@ -443,7 +383,6 @@ void phys_program_checks(SemaCtx *ctx) {
         }
     }
 
-    /* per-boundary checks that need the whole program */
     for (int k = 0; k < ctx->boundaries.n; k++) {
         Node *b = ctx->boundaries.items[k];
         Node *c = bnd_clause(b);
@@ -471,8 +410,6 @@ void phys_program_checks(SemaCtx *ctx) {
         }
     }
 
-    /* initial rules: first use of every field in equation / operator /
-       observable / evolve */
     int nf = ctx->fields.n;
     if (nf == 0) return;
     Node **first = sema_alloc(ctx, (size_t)nf * sizeof *first);
@@ -499,7 +436,7 @@ void phys_program_checks(SemaCtx *ctx) {
                 sema_error(ctx, init, "TISE field '%s' must not have an initial", fname);
             continue;
         }
-        if (!first[j]) continue;                 /* never used: no initial needed */
+        if (!first[j]) continue;               
         if (!init)
             sema_error(ctx, first[j], "field '%s' is used but has no initial", fname);
         else if (before(first[j], init))
@@ -507,9 +444,6 @@ void phys_program_checks(SemaCtx *ctx) {
     }
 }
 
-/* ======================================================================
- * program record: grid, time, boundary values
- * ====================================================================== */
 
 void phys_record_fill_grid(SemaCtx *ctx, SemProgram *p) {
     int periodic = p->boundary.kind == SEM_BND_PERIODIC;
@@ -525,7 +459,7 @@ void phys_record_fill_grid(SemaCtx *ctx, SemProgram *p) {
             p->axes[k].lo = a;
             p->axes[k].hi = b;
             p->axes[k].step = s;
-            p->axes[k].npoints = periodic ? m : m + 1;   /* periodic: b == a */
+            p->axes[k].npoints = periodic ? m : m + 1;   
         }
     }
 

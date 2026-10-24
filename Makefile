@@ -9,7 +9,7 @@ CFLAGS = -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -I$(SRC) -I$(BUILD)
 
 HDRS = $(addprefix $(SRC)/, ast.h ast_expr.h ast_decl.h ast_stmt.h ast_phys.h ast_op.h)
 SEMA_HDRS = $(SRC)/sema.h $(HDRS)
-SEMA_OBJS = $(addprefix $(BUILD)/, sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o)
+SEMA_OBJS = $(addprefix $(BUILD)/, sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o sema_physics.o)
 
 OBJS = $(addprefix $(BUILD)/, main.o ast.o ast_expr.o bessel_parser.tab.o lex.yy.o) \
        $(SEMA_OBJS)
@@ -44,13 +44,13 @@ $(SEMA_OBJS): $(SEMA_HDRS)
 test-p2: $(BUILD)/bessel
 	BIN=$(BUILD)/bessel sh tests/run_person2.sh
 	$(CC) $(CFLAGS) -o $(BUILD)/test_sema_types tests/test_sema_types.c \
-	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o) -lm
+	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o sema_physics.o) -lm
 	$(BUILD)/test_sema_types
 
 test-p3: $(BUILD)/bessel
 	BIN=$(BUILD)/bessel sh tests/run_p3.sh
 	$(CC) $(CFLAGS) -o $(BUILD)/test_sema_expr tests/test_sema_expr.c \
-	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o) -lm
+	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o sema_physics.o) -lm
 	$(BUILD)/test_sema_expr
 
 clean:
@@ -60,7 +60,10 @@ clean:
 test-p4: $(BUILD)/bessel
 	BIN=$(BUILD)/bessel sh tests/run_p4.sh
 	$(CC) $(CFLAGS) -o $(BUILD)/test_sema_stmt tests/test_sema_stmt.c \
-	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o) -lm
+	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o sema_physics.o) -lm
 	$(BUILD)/test_sema_stmt
 
-.PHONY: test-p4
+test-p5: $(BUILD)/bessel
+	BESSEL=$(BUILD)/bessel bash tests/test_phys.sh
+
+.PHONY: test-p4 test-p5
