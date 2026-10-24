@@ -109,55 +109,6 @@
 //     }
 // }
 
-static void resolve_field_name(SemaCtx *ctx, Node *n){
-    sema_resolve(ctx, n->sval, n);
-}
-
-Type *sema_check_domain(SemaCtx *ctx, Node *d){
-    for (int k = 0; k < d->nkids; k++){
-        sema_check_expr(ctx, d->kids[k]);
-    }
-    return NULL;
-}
-
-Type *sema_check_field(SemaCtx *ctx, Node *f){
-    (void)ctx;(void)f;
-    return NULL;
-}
-
-void sema_check_initial(SemaCtx *ctx, Node *in) {
-    resolve_field_name(ctx, in);
-    Node *params = in->kids[0];
-    for (int k = 0; k < params->nkids; k++){
-        sema_resolve(ctx, params->kids[k]->sval, params->kids[k]);
-    }
-    sema_check_expr(ctx, in->kids[1]);
-}
-
-void sema_check_boundary(SemaCtx *ctx, Node *b){
-    resolve_field_name(ctx, b);
-    sema_check_expr(ctx, b->kids[0]);
-}
-
-void sema_check_evolve(SemaCtx *ctx, Node *ev){
-    resolve_field_name(ctx, ev);
-    for (int k = 0; k < ev->nkids; k++) {
-        sema_check_expr(ctx, ev->kids[k]);
-    }
-}
-
-void sema_check_symmetry(SemaCtx *ctx, Node *sy){
-    resolve_field_name(ctx, sy);
-}
-
-void sema_program_checks(SemaCtx *ctx){
-    (void)ctx;
-}
-
-void sema_record_fill_grid(SemaCtx *ctx, SemProgram *p){
-    (void)ctx; (void)p;
-}
-
 
 void sema_check_equation(SemaCtx *ctx, Node *eq){
     sema_check_expr(ctx, eq->kids[0]);
