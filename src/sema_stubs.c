@@ -109,7 +109,7 @@
 //     }
 // }
 
-
+/*
 void sema_check_equation(SemaCtx *ctx, Node *eq){
     sema_check_expr(ctx, eq->kids[0]);
     sema_check_expr(ctx, eq->kids[1]);
@@ -166,6 +166,7 @@ Type *sema_check_operator_builtin(SemaCtx *ctx, Node *call, Type **argt, int nar
         return type_scalar(ctx, SC_COMPLEX, dim_zero());
     return type_operator(ctx, 0, dim_zero());
 }
+*/ 
 
 // Type *sema_check_user_call(SemaCtx *ctx, Node *funcdef, Type **argt, int nargs, Node *call){
 //     (void)argt; (void)nargs; (void)call;
