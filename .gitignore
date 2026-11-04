@@ -1,1 +1,9 @@
+# Existing project build files
 build/
+
+# MLIR build directories
+/mlir/build/
+/mlir/build-clang/
+
+# Local editor settings
+/.vscode/

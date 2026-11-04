@@ -77,3 +77,23 @@ gcc -std=c11 -D_POSIX_C_SOURCE=200809L -DBESSEL_LEXER_STANDALONE -Isrc -Ibuild \
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+
+## Building the MLIR Component
+
+Requires LLVM/MLIR 17.0.6 and its matching Clang compiler.
+
+Set LLVM_ROOT to your LLVM installation directory. Then configure using:
+
+`CC="$LLVM_ROOT/bin/clang" CXX="$LLVM_ROOT/bin/clang++" cmake -S mlir -B mlir/build -DMLIR_DIR="$LLVM_ROOT/lib/cmake/mlir" -DLLVM_DIR="$LLVM_ROOT/lib/cmake/llvm" -DCMAKE_BUILD_TYPE=Release`
+
+Build using `cmake --build mlir/build --target bessel-opt -j2`.
+
+Run using `./mlir/build/bin/bessel-opt input.mlir`.
+
+## Testing
+
+After building the MLIR component, run all tests using:
+
+```bash
+ctest --test-dir mlir/build --output-on-failure
+```

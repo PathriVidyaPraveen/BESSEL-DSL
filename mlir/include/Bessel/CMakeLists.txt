@@ -1,0 +1,8 @@
+set(LLVM_TARGET_DEFINITIONS BesselOps.td)
+mlir_tablegen(BesselOpsDialect.h.inc -gen-dialect-decls)
+mlir_tablegen(BesselOpsDialect.cpp.inc -gen-dialect-defs)
+mlir_tablegen(BesselOpsTypes.h.inc -gen-typedef-decls)
+mlir_tablegen(BesselOpsTypes.cpp.inc -gen-typedef-defs)
+mlir_tablegen(BesselOps.h.inc -gen-op-decls)
+mlir_tablegen(BesselOps.cpp.inc -gen-op-defs)
+add_public_tablegen_target(BesselOpsIncGen)
