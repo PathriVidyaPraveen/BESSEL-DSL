@@ -11,7 +11,7 @@ HDRS = $(addprefix $(SRC)/, ast.h ast_expr.h ast_decl.h ast_stmt.h ast_phys.h as
 SEMA_HDRS = $(SRC)/sema.h $(HDRS)
 SEMA_OBJS = $(addprefix $(BUILD)/, sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o sema_eq.o sema_physics.o)
 
-OBJS = $(addprefix $(BUILD)/, main.o ast.o ast_expr.o bessel_parser.tab.o lex.yy.o) \
+OBJS = $(addprefix $(BUILD)/, main.o ast.o ast_expr.o const_table.o stencil.o bessel_parser.tab.o lex.yy.o) \
        $(SEMA_OBJS)
 
 $(BUILD)/bessel: $(OBJS)
@@ -34,7 +34,9 @@ $(BUILD)/%.o: $(SRC)/%.c | $(BUILD)
 $(BUILD)/%.o: $(BUILD)/%.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/main.o: $(SRC)/main.c $(BUILD)/bessel_parser.tab.h $(SEMA_HDRS)
+$(BUILD)/main.o: $(SRC)/main.c $(BUILD)/bessel_parser.tab.h $(SEMA_HDRS) $(SRC)/stencil.h $(SRC)/const_table.h
+$(BUILD)/const_table.o: $(SRC)/const_table.c $(SRC)/const_table.h $(SEMA_HDRS)
+$(BUILD)/stencil.o: $(SRC)/stencil.c $(SRC)/stencil.h $(SRC)/const_table.h $(SEMA_HDRS)
 $(BUILD)/ast.o: $(SRC)/ast.c $(SRC)/ast.h
 $(BUILD)/ast_expr.o: $(SRC)/ast_expr.c $(SRC)/ast_expr.h $(SRC)/ast.h
 $(BUILD)/bessel_parser.tab.o: $(BUILD)/bessel_parser.tab.c $(HDRS)
@@ -71,3 +73,8 @@ test-p6: $(BUILD)/bessel
 	BIN=$(BUILD)/bessel sh tests/run_p6.sh
 
 .PHONY: test-p6
+
+test-p1: $(BUILD)/bessel
+	BIN=$(BUILD)/bessel sh tests/test_person1.sh
+
+.PHONY: test-p1

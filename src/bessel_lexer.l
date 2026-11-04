@@ -404,6 +404,34 @@ NUMCHAR ({DIGIT}|{LETTER}|".")
     }
 }
 
+{NUMBER}[iI] {
+    fprintf(stderr, "Lexical error at line %d, col %d: imaginary literals are not supported, write 2 * i\n",line_num, col_num);
+    error_count++;
+    char buf[128];
+    int len = yyleng - 1;
+    if(len >= (int)sizeof(buf)) len = (int)sizeof(buf) - 1;
+    memcpy(buf, yytext, len);
+    buf[len] = '\0';
+
+    int is_real = 0;
+    for(int k = 0; k < len; k++) {
+        if (buf[k] == '.' || buf[k] == 'e' || buf[k] == 'E') {
+            is_real = 1;
+            break;
+        }
+    }
+    if(is_real) {
+        errno = 0;
+        yylval.fval = strtod(buf, NULL);
+        TOKEN(TOK_REAL_LIT);
+    } 
+    else {
+        errno = 0;
+        yylval.ival = strtoll(buf, NULL, 10);
+        TOKEN(TOK_INT_LIT);
+    }
+}
+
 {NUMBER}[eE][+-] |
 {NUMBER}{NUMCHAR}+ {
 

@@ -1,0 +1,21 @@
+// Stationary states of the harmonic oscillator, natural units
+domain x = [-10, 10] step 0.05;
+real hbar  = 1.0;
+real mass  = 1.0;
+real omega = 1.0;
+field psi : complex;
+field V   : real;
+real harmonic(real x) {
+    return 0.5 * mass * omega^2 * x^2;
+}
+initial V(x) = harmonic(x);
+// E is the eigenvalue introduced by the TISE equation class
+equation TISE {
+    -(hbar * hbar / (2 * mass)) * laplacian(psi) + V * psi = E * psi;
+}
+boundary psi {
+    dirichlet(0.0);
+}
+symmetry V : even;
+operator H = kinetic(mass) + potential(V);
+observable energy = expectation(H, psi);

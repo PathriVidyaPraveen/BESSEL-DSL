@@ -378,6 +378,10 @@ Symbol *sema_declare(SemaCtx *ctx, const char *name, SymKind kind, Node *decl, T
         sema_error(ctx, decl, "'%s' is reserved and cannot be used as a name (BESSEL has no time variable)", name);
         return NULL;
     }
+    if (strcmp(name, "i") == 0 && ctx->scope->kind == SCOPE_FOR) {
+        sema_error(ctx, decl, "'i' is the imaginary unit and cannot be used as a loop variable");
+        return NULL;
+    }
     if (sema_is_predefined_name(name)) {
         Symbol *pre = scope_find(bottom_scope(ctx), name);
         sema_error(ctx, decl, "'%s' is predefined (%s) and cannot be redeclared",name, pre ? sema_symkind_name(pre->kind) : "built-in");

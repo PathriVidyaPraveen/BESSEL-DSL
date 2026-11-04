@@ -225,17 +225,6 @@ Type *sema_check_observable(SemaCtx *ctx, Node *obs) {
 }
 
 
-/* ====================  equation classification  ==================== */
-
-/* flatten a product (only '*') into a factor list */
-static void collect_factors(Node *n, Node **fac, int *nf, int max) {
-    if (n->kind == K_BINOP && n->sval && n->sval[0] == '*' && n->sval[1] == 0) {
-        collect_factors(n->kids[0], fac, nf, max);
-        collect_factors(n->kids[1], fac, nf, max);
-        return;
-    }
-    if (*nf < max) fac[(*nf)++] = n;
-}
 
 /* role of one factor relative to the governed field */
 enum { ROLE_COEFF, ROLE_LAP, ROLE_ABS, ROLE_FIELD, ROLE_OPAPPLY, ROLE_BAD };
@@ -255,18 +244,6 @@ static int factor_role(SemaCtx *ctx, Node *n, const char *field) {
     }
     if (!uses_field(n, field)) return ROLE_COEFF;
     return ROLE_BAD;
-}
-
-/* multiply all coefficient factors as compile-time reals */
-static int const_coeff(SemaCtx *ctx, Node **fac, int nf, const char *field, double *out) {
-    double v = 1.0; int ok = 1;
-    for (int k = 0; k < nf; k++) {
-        if (factor_role(ctx, fac[k], field) != ROLE_COEFF) continue;
-        double x; Dim d;
-        if (sema_const_real(ctx, fac[k], &x, &d)) v *= x; else ok = 0;
-    }
-    *out = v;
-    return ok;
 }
 
 static void push_term(SemTerm **arr, int *n, int *cap, SemTermKind kind, Node *coeff, double value) {
@@ -298,19 +275,34 @@ static void expand_op(SemaCtx *ctx, Node *def, const char *field, double coef,
         if (def->sval[0] == '+') { expand_op(ctx, def->kids[0], field, coef,  arr,n,cap,report,depth+1); return; }
     }
 
-    Node *fac[32]; int nf = 0;
-    collect_factors(def, fac, &nf, 32);
+  
     Node *prim = NULL; int nprim = 0; double cc = 1.0; int cc_ok = 1;
-    for (int k = 0; k < nf; k++) {
-        Node *f = fac[k];
-        if (call_named(f, "kinetic") || call_named(f, "potential")) { prim = f; nprim++; continue; }
-        if (f->kind == K_IDENT && f->sval) {
-            Symbol *s = sema_lookup(ctx, f->sval);
-            if (s && s->kind == SYM_PAULI) { if (report) sema_error(ctx, f, "spin operators are not allowed inside an equation body"); return; }
-            if (s && s->kind == SYM_OPERATOR) { prim = f; nprim++; continue; }
+    Node *curr = def;
+    while (curr && curr->kind == K_BINOP && curr->sval && curr->sval[0] == '*' && curr->sval[1] == 0) {
+        Node *r = curr->kids[1];
+        if (call_named(r, "kinetic") || call_named(r, "potential")) { prim = r; nprim++; }
+        else if (r->kind == K_IDENT && r->sval) {
+            Symbol *s = sema_lookup(ctx, r->sval);
+            if (s && s->kind == SYM_PAULI) { if (report) sema_error(ctx, r, "spin operators are not allowed inside an equation body"); return; }
+            if (s && s->kind == SYM_OPERATOR) { prim = r; nprim++; }
+            else { double v; Dim d; if (sema_const_real(ctx, r, &v, &d)) cc *= v; else cc_ok = 0; }
+        } else {
+            double v; Dim d;
+            if (sema_const_real(ctx, r, &v, &d)) cc *= v; else cc_ok = 0;
         }
-        double v; Dim d;
-        if (sema_const_real(ctx, f, &v, &d)) cc *= v; else cc_ok = 0;
+        curr = curr->kids[0];
+    }
+    if (curr) {
+        if (call_named(curr, "kinetic") || call_named(curr, "potential")) { prim = curr; nprim++; }
+        else if (curr->kind == K_IDENT && curr->sval) {
+            Symbol *s = sema_lookup(ctx, curr->sval);
+            if (s && s->kind == SYM_PAULI) { if (report) sema_error(ctx, curr, "spin operators are not allowed inside an equation body"); return; }
+            if (s && s->kind == SYM_OPERATOR) { prim = curr; nprim++; }
+            else { double v; Dim d; if (sema_const_real(ctx, curr, &v, &d)) cc *= v; else cc_ok = 0; }
+        } else {
+            double v; Dim d;
+            if (sema_const_real(ctx, curr, &v, &d)) cc *= v; else cc_ok = 0;
+        }
     }
     if (nprim != 1) { if (report) sema_error(ctx, def, "operator in an equation must reduce to kinetic and potential terms"); return; }
     if (!cc_ok)     { if (report) sema_error(ctx, def, "scalar coefficient of an operator must be a compile-time constant"); return; }
@@ -326,10 +318,19 @@ static void expand_op(SemaCtx *ctx, Node *def, const char *field, double coef,
         if (!marg || !sema_const_real(ctx, marg, &m, &d) || m == 0.0) {
             if (report) sema_error(ctx, prim, "kinetic() mass must be a nonzero constant"); return;
         }
-        push_term(arr, n, cap, SEM_TERM_KINETIC, prim, c2 * (-(hb * hb) / (2.0 * m)));
-    } else if (call_named(prim, "potential")) {
-        push_term(arr, n, cap, SEM_TERM_POTENTIAL, call_arg0(prim), 0.0);
-    } else {
+        double kval = c2 * (-(hb * hb) / (2.0 * m));
+        Node *cnode = nd_real(K_REAL_LIT, "RealLit", prim->line, prim->column, kval);
+        push_term(arr, n, cap, SEM_TERM_KINETIC, cnode, kval);
+    } 
+    else if (call_named(prim, "potential")) {
+        Node *pot_arg = call_arg0(prim);
+        Node *cnode = pot_arg;
+        if (c2 != 1.0) {
+            cnode = ex_binop("*", prim->line, prim->column, nd_real(K_REAL_LIT, "RealLit", prim->line, prim->column, c2), pot_arg);
+        }
+        push_term(arr, n, cap, SEM_TERM_POTENTIAL, cnode, 0.0);
+    } 
+    else {
         Symbol *s = sema_lookup(ctx, prim->sval);
         if (s && s->kind == SYM_OPERATOR && s->decl && s->decl->nkids > 0)
             expand_op(ctx, s->decl->kids[0], field, c2, arr, n, cap, report, depth + 1);
@@ -337,87 +338,356 @@ static void expand_op(SemaCtx *ctx, Node *def, const char *field, double coef,
     }
 }
 
-/* classify one additive term */
-static void classify_term(SemaCtx *ctx, Node *term, const char *field, int sign,
-                          SemTerm **arr, int *n, int *cap, int report) {
-    if (has_spin(ctx, term)) {
-        if (report) sema_error(ctx, term, "spin or matrix operators are not allowed inside an equation body");
-        return;
-    }
+/* Product term representations for normalization */
+typedef struct {
+    int sign;                   /* +1 or -1 */
+    Node **nums;
+    int n_nums;
+    int cap_nums;
+    Node **dens;
+    int n_dens;
+    int cap_dens;
+    int nlap;
+    int nabs;
+    int nfield;
+    int nop;
+    int nbad;
+    int bad_denom;
+    Node *lap_node;
+    Node *abs_node;
+    Node *field_node;
+    Node *op_node;
+    Node *bad_node;
+    Node *orig_node;
+} TermProduct;
 
-    Node *fac[32]; int nf = 0;
-    collect_factors(term, fac, &nf, 32);
-    int nlap = 0, nabs = 0, nfield = 0, nop = 0, nbad = 0, ncoeff = 0;
-    Node *opf = NULL, *coeff1 = NULL;
-    for (int k = 0; k < nf; k++) {
-        switch (factor_role(ctx, fac[k], field)) {
-        case ROLE_LAP:     nlap++; break;
-        case ROLE_ABS:     nabs++; break;
-        case ROLE_FIELD:   nfield++; break;
-        case ROLE_OPAPPLY: nop++; opf = fac[k]; break;
-        case ROLE_BAD:     nbad++; break;
-        default:           ncoeff++; if (!coeff1) coeff1 = fac[k]; break;
-        }
-    }
-    if (nbad) { if (report) sema_error(ctx, term, "equation term uses the field in an unsupported way"); return; }
+typedef struct {
+    TermProduct *items;
+    int count;
+    int cap;
+} TermProductList;
 
-    /* c * Op(psi): expand the operator */
-    if (nop == 1 && nlap == 0 && nabs == 0 && nfield == 0) {
-        double cc;
-        if (!const_coeff(ctx, fac, nf, field, &cc)) { if (report) sema_error(ctx, term, "scalar coefficient of an operator must be a compile-time constant"); return; }
-        Symbol *s = sema_lookup(ctx, opf->sval);
-        if (s && s->kind == SYM_OPERATOR && s->decl && s->decl->nkids > 0)
-            expand_op(ctx, s->decl->kids[0], field, sign * cc, arr, n, cap, report, 0);
-        else if (report) sema_error(ctx, term, "cannot expand operator in equation");
-        return;
-    }
-    /* kinetic: coeff * laplacian(psi) */
-    if (nlap == 1 && nabs == 0 && nfield == 0 && nop == 0) {
-        double cc;
-        if (!const_coeff(ctx, fac, nf, field, &cc)) { if (report) sema_error(ctx, term, "kinetic coefficient must be a real compile-time constant"); return; }
-        if (sign * cc == 0.0) { if (report) sema_error(ctx, term, "kinetic coefficient must be non-zero"); return; }
-        push_term(arr, n, cap, SEM_TERM_KINETIC, ncoeff == 1 ? coeff1 : term, sign * cc);
-        return;
-    }
-    /* nonlinear: coeff * abs(psi)^2 * psi */
-    if (nabs == 1 && nfield == 1 && nlap == 0 && nop == 0) {
-        double cc;
-        if (!const_coeff(ctx, fac, nf, field, &cc)) { if (report) sema_error(ctx, term, "nonlinear coefficient must be a real compile-time constant"); return; }
-        push_term(arr, n, cap, SEM_TERM_NONLINEAR, ncoeff == 1 ? coeff1 : term, sign * cc);
-        return;
-    }
-    /* potential: coeff * psi, coeff real, may depend on coords or fields */
-    if (nfield == 1 && nlap == 0 && nabs == 0 && nop == 0) {
-        if (report) {
-            for (int k = 0; k < nf; k++) {
-                if (factor_role(ctx, fac[k], field) != ROLE_COEFF) continue;
-                Type *t = sema_get_type(ctx, fac[k]);
-                if (t && t->kind != TY_ERROR && t->scalar == SC_COMPLEX) {
-                    sema_error(ctx, fac[k], "potential coefficient must be real-valued");
-                    break;
-                }
-            }
-        }
-        push_term(arr, n, cap, SEM_TERM_POTENTIAL, ncoeff == 1 ? coeff1 : term, 0.0);
-        return;
-    }
-    if (report) sema_error(ctx, term, "equation term does not match a kinetic, potential or nonlinear form");
+static void product_init(TermProduct *p) {
+    memset(p, 0, sizeof *p);
+    p->sign = 1;
 }
 
-/* walk a signed sum of terms */
-static void walk_sum(SemaCtx *ctx, Node *n, const char *field, int sign,
-                     SemTerm **arr, int *nt, int *cap, int report) {
+static void product_add_num(TermProduct *p, Node *n) {
+    if (p->n_nums == p->cap_nums) {
+        p->cap_nums = p->cap_nums ? p->cap_nums * 2 : 4;
+        p->nums = realloc(p->nums, (size_t)p->cap_nums * sizeof *p->nums);
+    }
+    p->nums[p->n_nums++] = n;
+}
+
+static void product_add_den(TermProduct *p, Node *n) {
+    if (p->n_dens == p->cap_dens) {
+        p->cap_dens = p->cap_dens ? p->cap_dens * 2 : 4;
+        p->dens = realloc(p->dens, (size_t)p->cap_dens * sizeof *p->dens);
+    }
+    p->dens[p->n_dens++] = n;
+}
+
+static void product_copy(TermProduct *dst, const TermProduct *src) {
+    *dst = *src;
+    if (src->n_nums > 0) {
+        dst->nums = malloc((size_t)src->n_nums * sizeof *dst->nums);
+        memcpy(dst->nums, src->nums, (size_t)src->n_nums * sizeof *dst->nums);
+        dst->cap_nums = src->n_nums;
+    } else {
+        dst->nums = NULL;
+        dst->cap_nums = 0;
+    }
+    if (src->n_dens > 0) {
+        dst->dens = malloc((size_t)src->n_dens * sizeof *dst->dens);
+        memcpy(dst->dens, src->dens, (size_t)src->n_dens * sizeof *dst->dens);
+        dst->cap_dens = src->n_dens;
+    } else {
+        dst->dens = NULL;
+        dst->cap_dens = 0;
+    }
+}
+
+static void product_free(TermProduct *p) {
+    free(p->nums);
+    free(p->dens);
+    p->nums = NULL;
+    p->dens = NULL;
+}
+
+static void plist_init(TermProductList *l) {
+    l->items = NULL;
+    l->count = 0;
+    l->cap = 0;
+}
+
+static void plist_push(TermProductList *l, const TermProduct *p) {
+    if (l->count == l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 4;
+        l->items = realloc(l->items, (size_t)l->cap * sizeof *l->items);
+    }
+    product_copy(&l->items[l->count++], p);
+}
+
+static void plist_free(TermProductList *l) {
+    for (int k = 0; k < l->count; k++) product_free(&l->items[k]);
+    free(l->items);
+    l->items = NULL;
+    l->count = l->cap = 0;
+}
+
+static void product_multiply(TermProduct *out, const TermProduct *a, const TermProduct *b, int sign) {
+    product_init(out);
+    out->sign = sign * a->sign * b->sign;
+    for (int k = 0; k < a->n_nums; k++) product_add_num(out, a->nums[k]);
+    for (int k = 0; k < b->n_nums; k++) product_add_num(out, b->nums[k]);
+    for (int k = 0; k < a->n_dens; k++) product_add_den(out, a->dens[k]);
+    for (int k = 0; k < b->n_dens; k++) product_add_den(out, b->dens[k]);
+    out->nlap = a->nlap + b->nlap;
+    out->nabs = a->nabs + b->nabs;
+    out->nfield = a->nfield + b->nfield;
+    out->nop = a->nop + b->nop;
+    out->nbad = a->nbad + b->nbad;
+    out->lap_node = a->lap_node ? a->lap_node : b->lap_node;
+    out->abs_node = a->abs_node ? a->abs_node : b->abs_node;
+    out->field_node = a->field_node ? a->field_node : b->field_node;
+    out->op_node = a->op_node ? a->op_node : b->op_node;
+    out->bad_node = a->bad_node ? a->bad_node : b->bad_node;
+    out->orig_node = a->orig_node ? a->orig_node : b->orig_node;
+}
+
+static void expand_products(SemaCtx *ctx, Node *n, const char *field, int sign, TermProductList *out, int report) {
     if (!n) return;
-    if (n->kind == K_BINOP && n->sval && n->sval[1] == 0 && (n->sval[0] == '+' || n->sval[0] == '-')) {
-        walk_sum(ctx, n->kids[0], field, sign, arr, nt, cap, report);
-        walk_sum(ctx, n->kids[1], field, n->sval[0] == '+' ? sign : -sign, arr, nt, cap, report);
-        return;
+    if (n->kind == K_BINOP && n->sval && n->sval[1] == 0) {
+        if (n->sval[0] == '+') {
+            expand_products(ctx, n->kids[0], field, sign, out, report);
+            expand_products(ctx, n->kids[1], field, sign, out, report);
+            return;
+        }
+        if (n->sval[0] == '-') {
+            expand_products(ctx, n->kids[0], field, sign, out, report);
+            expand_products(ctx, n->kids[1], field, -sign, out, report);
+            return;
+        }
+        if (n->sval[0] == '*') {
+            TermProductList left, right;
+            plist_init(&left); plist_init(&right);
+            expand_products(ctx, n->kids[0], field, +1, &left, report);
+            expand_products(ctx, n->kids[1], field, +1, &right, report);
+            for (int i = 0; i < left.count; i++) {
+                for (int j = 0; j < right.count; j++) {
+                    TermProduct prod;
+                    product_multiply(&prod, &left.items[i], &right.items[j], sign);
+                    if (!prod.orig_node) prod.orig_node = n;
+                    plist_push(out, &prod);
+                    product_free(&prod);
+                }
+            }
+            plist_free(&left);
+            plist_free(&right);
+            return;
+        }
+        if (n->sval[0] == '/') {
+            Node *den = n->kids[1];
+            if (uses_field(den, field)) {
+                TermProduct bad_p;
+                product_init(&bad_p);
+                bad_p.sign = sign;
+                bad_p.nbad = 1;
+                bad_p.bad_denom = 1;
+                bad_p.bad_node = den;
+                bad_p.orig_node = n;
+                plist_push(out, &bad_p);
+                product_free(&bad_p);
+                return;
+            }
+            TermProductList left;
+            plist_init(&left);
+            expand_products(ctx, n->kids[0], field, sign, &left, report);
+            for (int i = 0; i < left.count; i++) {
+                product_add_den(&left.items[i], den);
+                if (!left.items[i].orig_node) left.items[i].orig_node = n;
+                plist_push(out, &left.items[i]);
+            }
+            plist_free(&left);
+            return;
+        }
     }
     if (n->kind == K_UNOP && n->sval && n->sval[1] == 0) {
-        if (n->sval[0] == '-') { walk_sum(ctx, n->kids[0], field, -sign, arr, nt, cap, report); return; }
-        if (n->sval[0] == '+') { walk_sum(ctx, n->kids[0], field,  sign, arr, nt, cap, report); return; }
+        if (n->sval[0] == '-') {
+            expand_products(ctx, n->kids[0], field, -sign, out, report);
+            return;
+        }
+        if (n->sval[0] == '+') {
+            expand_products(ctx, n->kids[0], field, sign, out, report);
+            return;
+        }
     }
-    classify_term(ctx, n, field, sign, arr, nt, cap, report);
+
+   
+    TermProduct p;
+    product_init(&p);
+    p.sign = sign;
+    p.orig_node = n;
+    int role = factor_role(ctx, n, field);
+    switch (role) {
+    case ROLE_LAP:     p.nlap = 1; p.lap_node = n; break;
+    case ROLE_ABS:     p.nabs = 1; p.abs_node = n; break;
+    case ROLE_FIELD:   p.nfield = 1; p.field_node = n; break;
+    case ROLE_OPAPPLY: p.nop = 1; p.op_node = n; break;
+    case ROLE_BAD:     p.nbad = 1; p.bad_node = n; break;
+    default:           product_add_num(&p, n); break;
+    }
+    plist_push(out, &p);
+    product_free(&p);
+}
+
+static int const_product_coeff(SemaCtx *ctx, const TermProduct *p, double *out) {
+    double num = 1.0;
+    for (int k = 0; k < p->n_nums; k++) {
+        double v; Dim d;
+        if (!sema_const_real(ctx, p->nums[k], &v, &d)) return 0;
+        num *= v;
+    }
+    double den = 1.0;
+    for (int k = 0; k < p->n_dens; k++) {
+        double v; Dim d;
+        if (!sema_const_real(ctx, p->dens[k], &v, &d)) return 0;
+        if (v == 0.0) return 0;
+        den *= v;
+    }
+    *out = (double)p->sign * (num / den);
+    return 1;
+}
+
+static Node *build_coeff_ast(SemaCtx *ctx, const TermProduct *p, int line, int col) {
+    (void)ctx;
+    Node *res = NULL;
+    if (p->n_nums == 0) {
+        res = nd_real(K_REAL_LIT, "RealLit", line, col, 1.0);
+    } else {
+        res = p->nums[0];
+        for (int k = 1; k < p->n_nums; k++) {
+            res = ex_binop("*", line, col, res, p->nums[k]);
+        }
+    }
+    for (int k = 0; k < p->n_dens; k++) {
+        res = ex_binop("/", line, col, res, p->dens[k]);
+    }
+    if (p->sign < 0) {
+        res = ex_unop("-", line, col, res);
+    }
+    return res;
+}
+
+
+static void walk_sum(SemaCtx *ctx, Node *n, const char *field, int sign,
+                     SemTerm **arr, int *nt, int *cap, int report) {
+    TermProductList plist;
+    plist_init(&plist);
+    expand_products(ctx, n, field, sign, &plist, report);
+
+    for (int i = 0; i < plist.count; i++) {
+        TermProduct *p = &plist.items[i];
+        int line = p->orig_node ? p->orig_node->line : 1;
+        int col = p->orig_node ? p->orig_node->column : 1;
+
+        if (has_spin(ctx, p->orig_node)) {
+            if (report) sema_error(ctx, p->orig_node, "spin or matrix operators are not allowed inside an equation body");
+            continue;
+        }
+        if (p->nbad > 0) {
+            if (report) {
+                if (p->bad_denom) {
+                    sema_error(ctx, p->bad_node ? p->bad_node : p->orig_node, "field '%s' cannot appear in a denominator", field);
+                } else {
+                    sema_error(ctx, p->bad_node ? p->bad_node : p->orig_node, "equation term uses the field in an unsupported way");
+                }
+            }
+            continue;
+        }
+
+        
+        int div_by_zero = 0;
+        for (int k = 0; k < p->n_dens; k++) {
+            double dv; Dim dd;
+            if (sema_const_real(ctx, p->dens[k], &dv, &dd) && dv == 0.0) {
+                if (report) sema_error(ctx, p->dens[k], "division by zero in equation term");
+                div_by_zero = 1;
+                break;
+            }
+        }
+        if (div_by_zero) continue;
+
+    
+        if (p->nop == 1 && p->nlap == 0 && p->nabs == 0 && p->nfield == 0) {
+            double cc;
+            if (!const_product_coeff(ctx, p, &cc)) {
+                if (report) sema_error(ctx, p->orig_node, "scalar coefficient of an operator must be a compile-time constant");
+                continue;
+            }
+            Symbol *s = sema_lookup(ctx, p->op_node->sval);
+            if (s && s->kind == SYM_OPERATOR && s->decl && s->decl->nkids > 0)
+                expand_op(ctx, s->decl->kids[0], field, cc, arr, nt, cap, report, 0);
+            else if (report) sema_error(ctx, p->op_node, "cannot expand operator in equation");
+            continue;
+        }
+
+       
+        if (p->nlap == 1 && p->nabs == 0 && p->nfield == 0 && p->nop == 0) {
+            double cc;
+            if (!const_product_coeff(ctx, p, &cc)) {
+                if (report) sema_error(ctx, p->orig_node, "kinetic coefficient must be a real compile-time constant");
+                continue;
+            }
+            if (cc == 0.0) {
+                if (report) sema_error(ctx, p->orig_node, "kinetic coefficient must be non-zero");
+                continue;
+            }
+            Node *coeff_ast = build_coeff_ast(ctx, p, line, col);
+            push_term(arr, nt, cap, SEM_TERM_KINETIC, coeff_ast, cc);
+            continue;
+        }
+
+       
+        if (p->nabs == 1 && p->nfield == 1 && p->nlap == 0 && p->nop == 0) {
+            double cc;
+            if (!const_product_coeff(ctx, p, &cc)) {
+                if (report) sema_error(ctx, p->orig_node, "nonlinear coefficient must be a real compile-time constant");
+                continue;
+            }
+            Node *coeff_ast = build_coeff_ast(ctx, p, line, col);
+            push_term(arr, nt, cap, SEM_TERM_NONLINEAR, coeff_ast, cc);
+            continue;
+        }
+
+       
+        if (p->nfield == 1 && p->nlap == 0 && p->nabs == 0 && p->nop == 0) {
+            if (report) {
+                for (int k = 0; k < p->n_nums; k++) {
+                    Type *t = sema_get_type(ctx, p->nums[k]);
+                    if (t && t->kind != TY_ERROR && t->scalar == SC_COMPLEX) {
+                        sema_error(ctx, p->nums[k], "potential coefficient must be real-valued");
+                        break;
+                    }
+                }
+                for (int k = 0; k < p->n_dens; k++) {
+                    Type *t = sema_get_type(ctx, p->dens[k]);
+                    if (t && t->kind != TY_ERROR && t->scalar == SC_COMPLEX) {
+                        sema_error(ctx, p->dens[k], "potential coefficient must be real-valued");
+                        break;
+                    }
+                }
+            }
+            Node *coeff_ast = build_coeff_ast(ctx, p, line, col);
+            push_term(arr, nt, cap, SEM_TERM_POTENTIAL, coeff_ast, 0.0);
+            continue;
+        }
+
+        if (report) sema_error(ctx, p->orig_node, "equation term does not match a kinetic, potential or nonlinear form");
+    }
+
+    plist_free(&plist);
 }
 
 
@@ -544,8 +814,9 @@ void sema_check_equation(SemaCtx *ctx, Node *eq) {
     }
 
     SemTerm *terms = NULL; int nt = 0, cap = 0, nk = 0, np = 0, nn = 0;
+    int errs_before = ctx->errors;
     const char *gov = classify_equation(ctx, eq, 1, &terms, &nt, &cap, &nk, &np, &nn);
-    if (gov) {
+    if (gov && ctx->errors == errs_before) {
         if (!strcmp(cls, "TDSE")) {
             if (nk != 1) sema_error(ctx, eq, "TDSE needs exactly one kinetic term");
             if (nn != 0) sema_error(ctx, eq, "TDSE must not contain a nonlinear term (use GPE)");

@@ -1,0 +1,41 @@
+// Spin-1/2 electron in a nanowire, SI units
+domain x = [0, 100e-9 @ (m)] step 1e-10 @ (m);
+real hbar = REDUCED_PLANCK_CONSTANT @ (J*s);
+real mass = ELECTRON_MASS @ (kg);
+real dt   = 1e-16 @ (s);
+real k0   = 5e8 @ (1/m);
+field chi : complex[2];
+field V   : real;
+// two-component spinor field
+// potential energy
+real gaussian(real x, real center, real width) {
+    return exp(-(x - center)^2 / (2 * width^2));
+}
+// Barrier of height 0.02 eV on 60 nm < x < 65 nm
+real barrier(real x) {
+    if (x > 60e-9 @ (m) && x < 65e-9 @ (m)) {
+        return 0.02 @ (eV);
+    }
+    else {
+        return 0.0 @ (eV);
+    }
+}
+// mean wavenumber of the packet
+initial V(x)   = barrier(x);
+initial chi(x) = { gaussian(x, 30e-9 @ (m), 5e-9 @ (m)) * exp(i * k0 * x), 0.0 };
+equation TDSE {
+    i * hbar * ddt(chi) = -(hbar * hbar / (2 * mass)) * laplacian(chi)
+                          + V * chi;
+}
+boundary chi {
+    periodic;
+}
+evolve chi {
+    from 0.0 @ (s);
+    to   1e-12 @ (s);
+    step dt;
+}
+operator H  = kinetic(mass) + potential(V);
+operator Sz = sigma_z;
+observable energy = expectation(H, chi);
+observable spin_z = expectation(Sz, chi);

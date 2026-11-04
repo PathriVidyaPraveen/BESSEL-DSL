@@ -1,0 +1,35 @@
+// Tunnelling through a barrier in two dimensions, natural units
+domain x = [0, 100] step 0.1;
+domain y = [0, 100] step 0.1;
+real hbar = 1.0;
+real mass = 1.0;
+real dt = 0.01;
+real k0 = 3.0; // mean wavenumber, moving in +x
+field psi : complex;
+real gaussian(real x, real center, real width) {
+    return exp(-(x - center)^2 / (2 * width^2));
+}
+// Barrier of height 5 on the strip 49 < x < 51
+real barrier(real x) {
+    if (x > 49.0 && x < 51.0) {
+        return 5.0;
+    }
+    else {
+        return 0.0;
+    }
+}
+initial psi(x, y) = gaussian(x, 20.0, 5.0) * gaussian(y, 50.0, 5.0)
+                    * exp(i * k0 * x);
+equation TDSE {
+    i * hbar * ddt(psi) = -(hbar * hbar / (2 * mass)) * laplacian(psi)
+                          + barrier(x) * psi;
+}
+boundary psi {
+    periodic;
+}
+evolve psi {
+    from 0.0;
+    to 20.0;
+    step dt;
+}
+observable probability_density = abs(psi)^2;

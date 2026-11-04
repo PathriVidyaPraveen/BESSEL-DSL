@@ -414,24 +414,43 @@ void sema_check_stmt(SemaCtx *ctx, Node *s) {
         check_sub(ctx, s->kids[0]);
         check_cond(ctx, s->kids[1], "do-while");
         break;
-    case K_FOR:
+    case K_FOR: {
         if (s->nkids < 4) break;
         sema_scope_push(ctx, SCOPE_FOR);
+        Symbol *init_failed_sym = NULL;
         if (s->kids[0]->kind == K_VAR_DECL) {
             if (!check_local_decl(ctx, s->kids[0])) {
                 sema_scope_pop(ctx);
                 break;
             }
         } else if (s->kids[0]->kind != K_EMPTY) {
+            int errs_before = ctx->errors;
             sema_check_stmt(ctx, s->kids[0]);
+            if (ctx->errors > errs_before && s->kids[0]->kind == K_ASSIGN && s->kids[0]->nkids > 0) {
+                Node *root = lvalue_root(s->kids[0]->kids[0]);
+                init_failed_sym = (root && root->kind == K_IDENT) ? sema_lookup(ctx, root->sval) : NULL;
+            }
         }
         if (s->kids[1]->kind != K_EMPTY)
             check_cond(ctx, s->kids[1], "for");
-        if (s->kids[2]->kind != K_EMPTY)
+        if (s->kids[2]->kind != K_EMPTY) {
+            if (init_failed_sym && s->kids[2]->kind == K_ASSIGN && s->kids[2]->nkids > 0) {
+                Node *root2 = lvalue_root(s->kids[2]->kids[0]);
+                Symbol *sym2 = (root2 && root2->kind == K_IDENT) ? sema_lookup(ctx, root2->sval) : NULL;
+                if (sym2 && sym2 == init_failed_sym) {
+                    if (s->kids[2]->nkids > 1) {
+                        sema_check_expr(ctx, s->kids[2]->kids[1]);
+                    }
+                    goto for_body;
+                }
+            }
             sema_check_stmt(ctx, s->kids[2]);
+        }
+for_body:
         check_sub(ctx, s->kids[3]);
         sema_scope_pop(ctx);
         break;
+    }
     case K_RETURN:
         check_return(ctx, s);
         break;

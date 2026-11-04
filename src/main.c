@@ -5,11 +5,12 @@
 #include "ast.h"
 #include "bessel_parser.tab.h"
 #include "sema.h"
+#include "stencil.h"
 
 const char *g_filename = "<input>";
 
 static void usage(const char *prog){
-    fprintf(stderr,"Usage: %s [--parse-only] [--no-program-checks] <input.bessel>\n", prog);
+    fprintf(stderr,"Usage: %s [--parse-only] [--no-program-checks] [--emit-stencil] <input.bessel>\n", prog);
 }
 
 int main(int argc, char **argv){
@@ -17,6 +18,7 @@ int main(int argc, char **argv){
     const char *path = NULL;
     int parse_only = 0;
     int no_program_checks = 0;
+    int emit_stencil = 0;
     for(int k = 1; k < argc; k++){
         if(strcmp(argv[k], "--parse-only") == 0){
             parse_only = 1;
@@ -24,6 +26,9 @@ int main(int argc, char **argv){
         else if(strcmp(argv[k], "--no-program-checks") == 0){
             // skip whole program rules, for declaration only test files
             no_program_checks = 1;
+        }
+        else if(strcmp(argv[k], "--emit-stencil") == 0){
+            emit_stencil = 1;
         }
         else if(!path){
             path = argv[k];
@@ -60,10 +65,18 @@ int main(int argc, char **argv){
         ctx->skip_program_checks = no_program_checks;
         int errors = sema_run(ctx);
         if(errors == 0){
-            sema_dump_typed_ast(ctx,stdout);
-            fputc('\n',stdout);
-            sema_program_print(sema_program(ctx),stdout);
-        }else{
+            if(emit_stencil){
+                StencilIR *ir = stencil_ir_build(ctx, sema_program(ctx));
+                stencil_ir_print(ir, stdout);
+                stencil_ir_free(ir);
+            } 
+            else {
+                sema_dump_typed_ast(ctx,stdout);
+                fputc('\n',stdout);
+                sema_program_print(sema_program(ctx),stdout);
+            }
+        }
+        else{
             fprintf(stderr, "%s: %d semantic error(s)\n", g_filename,errors);
             status = 3;
         }
