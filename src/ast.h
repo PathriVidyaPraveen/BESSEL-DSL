@@ -42,4 +42,5 @@ Node *node_add(Node *parent, Node *child);
 void  node_free(Node *n);
 void  node_print(const Node *n, FILE *out);
 
+extern Node *ast_root;
 #endif
