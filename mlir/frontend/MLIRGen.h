@@ -9,9 +9,12 @@
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "llvm/ADT/StringMap.h"
 
+<<<<<<< HEAD
 #include <string>
 #include <vector>
 
+=======
+>>>>>>> dce4eef590204580939accf08854fbff8415efbb
 // Include the C-header directly. It has its own extern "C" block.
 #include "bessel_frontend.h"
 
@@ -26,6 +29,7 @@ private:
   mlir::ModuleOp module;
   llvm::StringMap<mlir::func::FuncOp> funcTable;
 
+<<<<<<< HEAD
   const BesselFrontend *fe = nullptr;
 
   // Global `real x = <const>;` declarations. They are materialized as
@@ -41,6 +45,8 @@ private:
   mlir::Type fieldElemTy;
   int64_t fieldArity = 1;
 
+=======
+>>>>>>> dce4eef590204580939accf08854fbff8415efbb
   mlir::func::FuncOp emitFunction(const void *fnNode);
   void emitBlock(const void *blockNode, llvm::StringMap<mlir::Value> &vars,
                  mlir::Value resultSlot, mlir::Value doneFlag);
@@ -60,6 +66,7 @@ private:
                  mlir::Value resultSlot, mlir::Value doneFlag);
   void emitAssign(const void *stmtNode, llvm::StringMap<mlir::Value> &vars);
 
+<<<<<<< HEAD
   // Top-level (physics) program -> func.func @bessel_main().
   void bindGlobals(llvm::StringMap<mlir::Value> &vars);
   void emitModuleAttrs();
@@ -69,6 +76,9 @@ private:
   void emitBoundary(llvm::StringMap<mlir::Value> &vars);
   void emitEquation(const void *item, llvm::StringMap<mlir::Value> &vars);
   void emitEvolve(const void *item, llvm::StringMap<mlir::Value> &vars);
+=======
+  void emitPhysics(const void *declNode, llvm::StringMap<mlir::Value> &vars);
+>>>>>>> dce4eef590204580939accf08854fbff8415efbb
 
   mlir::Type convertTypeKind(int kind);
 };

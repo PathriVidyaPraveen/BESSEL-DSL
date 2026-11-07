@@ -233,6 +233,11 @@ static void fe_destroy(BesselFrontend *fe) {
     free(fe);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Open / print / close                                                      */
+/* ------------------------------------------------------------------------ */
+
+/* status: 0 = ok, 1 = cannot open file, 2 = parse error, 3 = out of memory. */
 BesselFrontend *bessel_frontend_open(const char *path, int *status) {
     if (status) *status = 0;
 

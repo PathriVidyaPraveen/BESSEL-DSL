@@ -11,8 +11,9 @@ extern "C" {
 
 typedef struct BesselFrontend BesselFrontend;
 
-/* status: 0 = ok, 1 = cannot open file, 2 = parse error,
- *         3 = semantic errors (already printed), 4 = out of memory. */
+//parses the file and performs semantic analysis
+//status: 0 = success, 1 = file or syntax error, 3 = semantic error
+//returns NULL if an error occurs
 BesselFrontend *bessel_frontend_open(const char *path, int *status);
 void bessel_frontend_print_stencil(const BesselFrontend *fe, FILE *out);
 void bessel_frontend_close(BesselFrontend *fe);
