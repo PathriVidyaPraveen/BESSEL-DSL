@@ -257,7 +257,7 @@ BesselFrontend *bessel_frontend_open(const char *path, int *status) {
 
     if (rc != 0 || !ast_root) {
         fprintf(stderr, "%s: parse failed; no AST produced\n", path);
-        if (status) *status = 2;
+        if (status) *status = 1;
         return NULL;
     }
 

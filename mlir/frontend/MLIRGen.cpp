@@ -337,9 +337,122 @@ void MLIRGen::emitAssign(const void *s, llvm::StringMap<Value> &vars) {
   vars[name] = buildExpr(rhs, vars);
 }
 
+
+static bool mentionsField(const void *e, llvm::StringMap<Value> &vars) {
+  if (!e) return false;
+  switch (bessel_expr_kind(e)) {
+    case EXPR_VAR: {
+      const char *n = bessel_expr_var(e);
+      if (!n) return false;
+      auto it = vars.find(n);
+      return it != vars.end() && isa<FieldType>(it->second.getType());
+    }
+    case EXPR_BINARY:
+      return mentionsField(bessel_expr_lhs(e), vars) || mentionsField(bessel_expr_rhs(e), vars);
+    case EXPR_UNARY:
+      return mentionsField(bessel_expr_operand(e), vars);
+    case EXPR_ANNOT:
+      return mentionsField(bessel_expr_annot_inner(e), vars);
+    case EXPR_CALL: {
+      const char *cn = bessel_expr_call_name(e);
+      StringRef n = cn ? cn : "";
+      if (n == "expectation" || n == "integrate") return false;
+      for (size_t i = 0; i < bessel_expr_call_num_args(e); ++i)
+        if (mentionsField(bessel_expr_call_arg(e, i), vars)) return true;
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
+static void collectFields(const void *e, llvm::StringMap<Value> &vars,
+                          SmallVectorImpl<std::string> &names) {
+  if (!e) return;
+  switch (bessel_expr_kind(e)) {
+    case EXPR_VAR: {
+      const char *n = bessel_expr_var(e);
+      if (!n || !mentionsField(e, vars)) return;
+      for (const std::string &s : names)
+        if (s == n) return;
+      names.push_back(n);
+      return;
+    }
+    case EXPR_BINARY:
+      collectFields(bessel_expr_lhs(e), vars, names);
+      collectFields(bessel_expr_rhs(e), vars, names);
+      return;
+    case EXPR_UNARY:
+      collectFields(bessel_expr_operand(e), vars, names);
+      return;
+    case EXPR_ANNOT:
+      collectFields(bessel_expr_annot_inner(e), vars, names);
+      return;
+    case EXPR_CALL:
+      for (size_t i = 0; i < bessel_expr_call_num_args(e); ++i)
+        collectFields(bessel_expr_call_arg(e, i), vars, names);
+      return;
+    default:
+      return;
+  }
+}
+
+
+Value MLIRGen::buildFieldExpr(const void *e, llvm::StringMap<Value> &vars) {
+  Location loc = builder.getUnknownLoc();
+  SmallVector<std::string> names;
+  collectFields(e, vars, names);
+  if (names.empty()) llvm::report_fatal_error("internal error: field expression without a field");
+
+  SmallVector<Value> inputs;
+  SmallVector<Type> argTypes;
+  ArrayRef<int64_t> shape;
+  for (const std::string &nm : names) {
+    Value f = vars[nm];
+    auto ft = cast<FieldType>(f.getType());
+    if (ft.getArity() != 1)
+      llvm::report_fatal_error(llvm::Twine("arithmetic on the multi-component field '") + nm +
+                               "' is not supported yet");
+    if (inputs.empty()) shape = ft.getShape();
+    else if (ft.getShape() != shape)
+      llvm::report_fatal_error("fields in one expression must have the same grid");
+    inputs.push_back(f);
+    argTypes.push_back(ft.getElementType());
+  }
+
+  
+  Type placeholder = FieldType::get(builder.getContext(), builder.getF64Type(), 1, shape);
+  auto pw = builder.create<PointwiseOp>(loc, placeholder, ValueRange(inputs));
+  Type resultElem;
+  {
+    OpBuilder::InsertionGuard guard(builder);
+    Region &region = pw.getBody();
+    SmallVector<Location> locs(argTypes.size(), loc);
+    Block *blk = region.empty() ? builder.createBlock(&region, region.end(), argTypes, locs)
+                                : &region.front();
+    builder.setInsertionPointToStart(blk);
+
+    llvm::StringMap<Value> bodyVars = vars;
+    for (size_t i = 0; i < names.size(); ++i)
+      bodyVars[names[i]] = blk->getArgument(i); // now scalars -> no recursion
+
+    Value r = buildExpr(e, bodyVars);
+    builder.create<YieldOp>(loc, ValueRange(r));
+    resultElem = r.getType();
+  }
+  pw.getResult().setType(FieldType::get(builder.getContext(), resultElem, 1, shape));
+  return pw.getResult();
+}
+
+
 Value MLIRGen::buildExpr(const void *e, llvm::StringMap<Value> &vars) {
   if (!e) llvm::report_fatal_error("buildExpr: null expression node");
   auto loc = builder.getUnknownLoc();
+    // Whole-field arithmetic (e.g. abs(psi)^2) is evaluated point by point.
+  // A bare field variable is NOT lifted: it is the field itself.
+  if (bessel_expr_kind(e) != EXPR_VAR && mentionsField(e, vars))
+    return buildFieldExpr(e, vars);
+
   switch (bessel_expr_kind(e)) {
     case EXPR_INT: return builder.create<arith::ConstantOp>(loc, builder.getI64IntegerAttr(bessel_expr_int(e)));
     case EXPR_FLOAT: return builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(bessel_expr_float(e)));
@@ -420,6 +533,19 @@ Value MLIRGen::buildCall(const void *c, llvm::StringMap<Value> &vars) {
 
     return builder.create(st)->getResult(0);
   }
+
+    // integrate(<field expression>) -> bessel.integrate %f {cell_volume = dV : f64}
+  if (n == "integrate" && bessel_expr_call_num_args(c) == 1) {
+    Value fld = buildExpr(bessel_expr_call_arg(c, 0), vars);
+    auto ft = dyn_cast<FieldType>(fld.getType());
+    if (!ft) llvm::report_fatal_error("integrate(...) needs a field-valued argument");
+    OperationState st(loc, "bessel.integrate");
+    st.addOperands(fld);
+    st.addTypes(ft.getElementType());
+    st.addAttribute("cell_volume", builder.getF64FloatAttr(bessel_cell_volume(fe)));
+    return builder.create(st)->getResult(0);
+  }
+
 
   if (n == "exp" || n == "log" || n == "sqrt" || n == "pow" || n == "abs") {
     Value x = buildExpr(bessel_expr_call_arg(c, 0), vars);
@@ -541,6 +667,21 @@ Value MLIRGen::buildOperatorExpr(const void *e, llvm::StringMap<Value> &vars) {
     if (n == "sigma_y") return builder.create<SigmaYOp>(loc, OperatorType::get(builder.getContext(), ComplexType::get(builder.getF64Type()), 2));
     if (n == "sigma_z") return builder.create<SigmaZOp>(loc, opTy);
   }
+
+    // "operator Sz = sigma_z;"  (no parentheses)
+  if (bessel_expr_kind(e) == EXPR_VAR) {
+    const char *vn = bessel_expr_var(e);
+    StringRef n = vn ? vn : "";
+    if (!vars.count(n)) {
+      auto opTy = OperatorType::get(builder.getContext(),
+                                    fieldElemTy ? fieldElemTy : builder.getF64Type(), fieldArity);
+      if (n == "sigma_x") return builder.create<SigmaXOp>(loc, opTy);
+      if (n == "sigma_y") return builder.create<SigmaYOp>(loc, OperatorType::get(builder.getContext(), ComplexType::get(builder.getF64Type()), 2));
+      if (n == "sigma_z") return builder.create<SigmaZOp>(loc, opTy);
+    }
+  }
+
+  
   if (bessel_expr_kind(e) == EXPR_BINARY) {
     Value lhs = buildOperatorExpr(bessel_expr_lhs(e), vars);
     Value rhs = buildOperatorExpr(bessel_expr_rhs(e), vars);
@@ -695,6 +836,24 @@ void MLIRGen::emitMain() {
   // equation / evolve that consumes it.
   for (const void *item : lateItems)
     if (bessel_item_kind(item) == BESSEL_ITEM_BOUNDARY) emitBoundary(vars);
+  
+  // Spec: scalar observables are computed at "from" AND at "to". Emit them once
+  // before the time evolution too (field observables are written once, at the end).
+  bool hasEvolve = false;
+  for (const void *item : lateItems)
+    if (bessel_item_kind(item) == BESSEL_ITEM_EVOLVE) hasEvolve = true;
+  if (hasEvolve) {
+    for (const void *item : deferredObservables) {
+      const void *ex = bessel_phys_expr(item);
+      if (!ex || bessel_expr_kind(ex) != EXPR_CALL) continue;
+      const char *cn = bessel_expr_call_name(ex);
+      StringRef cname = cn ? cn : "";
+      if (cname != "expectation" && cname != "integrate") continue; // not a scalar
+      const char *name = bessel_phys_name(item);
+      Value v = buildExpr(ex, vars);
+      builder.create<OutputOp>(loc, v, builder.getStringAttr(name ? name : "observable"));
+    }
+  }
   for (const void *item : lateItems) {
     switch (bessel_item_kind(item)) {
       case BESSEL_ITEM_EQUATION: emitEquation(item, vars); break;

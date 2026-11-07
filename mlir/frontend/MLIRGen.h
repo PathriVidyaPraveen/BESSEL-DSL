@@ -26,6 +26,8 @@ private:
   mlir::OpBuilder builder;
   mlir::ModuleOp module;
   llvm::StringMap<mlir::func::FuncOp> funcTable;
+  mlir::Value buildFieldExpr(const void *exprNode, llvm::StringMap<mlir::Value> &vars);
+
 
   const BesselFrontend *fe = nullptr;
 

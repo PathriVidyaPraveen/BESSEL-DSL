@@ -18,7 +18,9 @@ include_directories(${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR}/include)
 link_directories(${LLVM_BUILD_LIBRARY_DIR})
 add_definitions(${LLVM_DEFINITIONS})
-add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+if(NOT LLVM_ENABLE_RTTI)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+endif()
 
 set(BESSEL_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -51,5 +53,39 @@ if(BUILD_TESTING)
       COMMAND $<TARGET_FILE:bessel-opt> "${test_file}")
     set_tests_properties("bessel_invalid_${test_name}"
       PROPERTIES WILL_FAIL TRUE)
+  endforeach()
+  file(GLOB BESSEL_LOWER_TESTS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/lower/*.mlir")
+  file(GLOB BESSEL_LOWER_INVALID_TESTS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/lower_invalid/*.mlir")
+
+  foreach(test_file ${BESSEL_LOWER_TESTS})
+    get_filename_component(test_name "${test_file}" NAME_WE)
+    add_test(
+      NAME "bessel_lower_${test_name}"
+      COMMAND $<TARGET_FILE:bessel-opt> --emit-affine "${test_file}")
+    set_tests_properties("bessel_lower_${test_name}" PROPERTIES
+      FAIL_REGULAR_EXPRESSION
+      "bessel\\.(alloc|pointwise|integrate|expectation|apply|laplacian|output|coord|kinetic|potential|add|sub|compose|commutator)")
+  endforeach()
+
+  foreach(test_file ${BESSEL_LOWER_INVALID_TESTS})
+    get_filename_component(test_name "${test_file}" NAME_WE)
+    add_test(
+      NAME "bessel_lower_invalid_${test_name}"
+      COMMAND $<TARGET_FILE:bessel-opt> --emit-affine "${test_file}")
+    set_tests_properties("bessel_lower_invalid_${test_name}" PROPERTIES WILL_FAIL TRUE)
+  endforeach()
+
+  file(GLOB BESSEL_LOWER_STUB_TESTS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/lower_stub/*.mlir")
+  foreach(test_file ${BESSEL_LOWER_STUB_TESTS})
+    get_filename_component(test_name "${test_file}" NAME_WE)
+    add_test(
+      NAME "bessel_lower_stub_${test_name}"
+      COMMAND $<TARGET_FILE:bessel-opt> --emit-affine --stub-solvers "${test_file}")
+    set_tests_properties("bessel_lower_stub_${test_name}" PROPERTIES
+      FAIL_REGULAR_EXPRESSION
+      "bessel\\.(alloc|pointwise|integrate|expectation|apply|laplacian|output|coord|kinetic|potential|evolve|eigensolve)")
   endforeach()
 endif()

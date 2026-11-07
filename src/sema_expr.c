@@ -292,60 +292,9 @@ static Type *field_binop(SemaCtx *ctx, Node *e, const char *op, Type *lt, Type *
 
 static int shape_eq(int a, int b) { return a == 0 || b == 0 || a == b; }   // 0 = unknown 
 
-// Handles array arithmetic, scalar scaling, matrix products,
-// and k x k matrices acting on fields of arity k
-static Type *array_binop(SemaCtx *ctx, Node *e, const char *op, Type *lt, Type *rt, Node *ln, Node *rn) {
-    int la = (lt->kind == TY_ARRAY), ra = (rt->kind == TY_ARRAY);
-
-    if ((la && !sema_is_numeric_scalar(lt->scalar)) || (ra && !sema_is_numeric_scalar(rt->scalar)))
-        return bad_ops(ctx, e, op, "array elements must be numeric", lt, rt);
-
-    switch (op[0]) {
-    case '+':
-    case '-':
-        if (!(la && ra)) return bad_ops(ctx, e, op, "both operands must be arrays", lt, rt);
-        if (lt->rank != rt->rank) return bad_ops(ctx, e, op, "array ranks differ", lt, rt);
-        for (int k = 0; k < lt->rank; k++)
-            if (!shape_eq(lt->shape[k], rt->shape[k]))
-                return bad_ops(ctx, e, op, "array shapes differ", lt, rt);
-        if (!dim_ok(ctx, lt, ln, rt, rn)) return dim_mismatch(ctx, e, op, lt, rt);
-        return type_array(ctx, sema_promote(lt->scalar, rt->scalar), lt->dim, lt->rank, lt->shape);
-
-    case '*':
-        if (la != ra) {// array with a non-array 
-            const Type *arr = la ? lt : rt, *oth = la ? rt : lt;
-            if (oth->kind == TY_VALUE) {
-                if (!is_num(oth)) return bad_ops(ctx, e, op, "scale factor must be numeric", lt, rt);
-                return type_array(ctx, sema_promote(arr->scalar, oth->scalar),
-                                  dim_mul(arr->dim, oth->dim), arr->rank, arr->shape);
-            }
-            if (la && oth->kind == TY_FIELD) {// matrix acting on components
-                if (arr->rank != 2 || !shape_eq(arr->shape[0], arr->shape[1]) ||
-                    !shape_eq(arr->shape[1], oth->arity))
-                    return bad_ops(ctx, e, op, "a k x k matrix needs a field of arity k", lt, rt);
-                return type_field(ctx, sema_promote(arr->scalar, oth->scalar), oth->arity,
-                                  dim_mul(arr->dim, oth->dim));
-            }
-            return bad_ops(ctx, e, op, "unsupported operand combination", lt, rt);
-        } else {
-            int shape[2];
-            if (lt->rank != 2 || (rt->rank != 1 && rt->rank != 2))
-                return bad_ops(ctx, e, op, "matrix product needs a rank-2 left operand and a rank-1 or rank-2 right operand", lt, rt);
-            if (!shape_eq(lt->shape[1], rt->shape[0]))
-                return bad_ops(ctx, e, op, "inner dimensions do not match", lt, rt);
-            shape[0] = lt->shape[0];
-            shape[1] = (rt->rank == 2) ? rt->shape[1] : 0;
-            return type_array(ctx, sema_promote(lt->scalar, rt->scalar), dim_mul(lt->dim, rt->dim),
-                              rt->rank, shape);
-        }
-
-    case '/':
-        if (la && !ra && is_num(rt))
-            return type_array(ctx, sema_promote(lt->scalar, rt->scalar), dim_div(lt->dim, rt->dim),
-                              lt->rank, lt->shape);
-        return bad_ops(ctx, e, op, "an array can only be divided by a scalar", lt, rt);
-    }
-    return bad_ops(ctx, e, op, "operator is not defined for arrays", lt, rt);
+// whole-array arithmetic is not supported : index the elements instead 
+static Type *array_binop(SemaCtx *ctx, Node *e, const char *op, Type *lt, Type *rt) {
+    return bad_ops(ctx, e, op, "whole-array arithmetic is not supported; index the elements", lt, rt);
 }
 
 static Type *check_binop(SemaCtx *ctx, Node *e) {
@@ -377,7 +326,7 @@ static Type *check_binop(SemaCtx *ctx, Node *e) {
             return bad_ops(ctx, e, op, "operands must be scalar values", lt, rt);
         return scalar_binop(ctx, e, op, lt, rt, ln, rn);
     }
-    if (lt->kind == TY_ARRAY || rt->kind == TY_ARRAY) return array_binop(ctx, e, op, lt, rt, ln, rn);
+    if (lt->kind == TY_ARRAY || rt->kind == TY_ARRAY) return array_binop(ctx, e, op, lt, rt);
     if (lt->kind == TY_FIELD || rt->kind == TY_FIELD) return field_binop(ctx, e, op, lt, rt, ln, rn);
     return scalar_binop(ctx, e, op, lt, rt, ln, rn);
 }
