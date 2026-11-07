@@ -366,12 +366,27 @@ LogicalResult DirichletOp::verify() {
   auto field = llvm::cast<FieldType>(getField().getType());
   auto value = llvm::dyn_cast<TypedAttr>(getValue());
 
-  if (!value || value.getType() != field.getElementType())
-    return emitOpError("boundary value must be a typed attribute matching the field element type");
+  if (!value)
+    return emitOpError("boundary value must be a typed attribute");
 
-  return success();
+  Type elementType = field.getElementType();
+
+  // Exact type match: valid.
+  if (value.getType() == elementType)
+    return success();
+
+  // A real value is also valid for a complex field.
+  // Interpret it as complex(real, 0).
+  if (auto complexType = llvm::dyn_cast<ComplexType>(elementType)) {
+    if (value.getType() == complexType.getElementType())
+      return success();
+  }
+
+  return emitOpError()
+         << "boundary value type " << value.getType()
+         << " must match field element type " << elementType
+         << " (a real value is also allowed for complex fields)";
 }
-
 LogicalResult AbsorbingOp::verify() {
   double width = getWidth().convertToDouble();
   double strength = getStrength().convertToDouble();
