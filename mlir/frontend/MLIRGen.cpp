@@ -15,7 +15,6 @@
 using namespace mlir;
 using namespace bessel;
 
-<<<<<<< HEAD
 // Kinds matching the EXPR_* / STMT_* values passed by the C API.
 // NOTE: bessel_expr_kind / bessel_stmt_kind in bessel_frontend.c must RETURN
 // these values (they map from the parser's K_* kinds). Top-level physics
@@ -26,24 +25,6 @@ enum BinOpKind { OP_ADD = 0, OP_SUB = 1, OP_MUL = 2, OP_DIV = 3, OP_POW = 4, OP_
                  OP_LT = 6, OP_LE = 7, OP_GT = 8, OP_GE = 9, OP_EQ = 10, OP_NE = 11,
                  OP_AND = 12, OP_OR = 13 };
 enum StmtKind { STMT_RETURN = 0, STMT_IF = 1, STMT_FOR = 2, STMT_WHILE = 3, STMT_ASSIGN = 4 };
-=======
-// Kinds matching the EXPR_* / STMT_* / PHYS_* values passed by the C API.
-// NOTE: bessel_expr_kind / bessel_stmt_kind / bessel_phys_kind in
-// bessel_frontend.c must RETURN these values (map from the parser's K_* kinds).
-enum ExprKind { EXPR_INT = 0, EXPR_FLOAT = 1, EXPR_COMPLEX = 2, EXPR_VAR = 3, EXPR_CALL = 4, EXPR_BINARY = 5, EXPR_UNARY = 6 };
-
-// Unary-operator accessors (defined in bessel_frontend.c). Declared here so
-// bessel_frontend.h does not have to change; adding them there too is harmless.
-extern "C" {
-int bessel_expr_unop(const void *e);            // 0 = neg, 1 = plus, 2 = not, 3 = unsupported
-const void *bessel_expr_operand(const void *e);
-}
-enum BinOpKind { OP_ADD = 0, OP_SUB = 1, OP_MUL = 2, OP_DIV = 3, OP_POW = 4, OP_MOD = 5,
-                 OP_LT = 6, OP_LE = 7, OP_GT = 8, OP_GE = 9, OP_EQ = 10, OP_NE = 11,
-                 OP_AND = 12, OP_OR = 13 };
-enum StmtKind { STMT_RETURN = 0, STMT_IF = 1, STMT_FOR = 2, STMT_WHILE = 3, STMT_ASSIGN = 4, STMT_PHYSICS = 5 };
-enum PhysKind { PHYS_INITIAL = 0, PHYS_COORD = 1, PHYS_OPERATOR = 2, PHYS_OBSERVABLE = 3, PHYS_EVOLVE = 4, PHYS_EIGENSOLVE = 5 };
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
 
 //===----------------------------------------------------------------------===//
 // File-local helpers
@@ -168,7 +149,6 @@ mlir::Type MLIRGen::convertTypeKind(int kind) {
 }
 
 ModuleOp MLIRGen::generate(const BesselFrontend *fe) {
-<<<<<<< HEAD
   this->fe = fe;
   module = ModuleOp::create(builder.getUnknownLoc());
   builder.setInsertionPointToEnd(module.getBody());
@@ -180,11 +160,6 @@ ModuleOp MLIRGen::generate(const BesselFrontend *fe) {
     if (const char *gn = bessel_global_name(fe, g))
       globals.push_back({gn, bessel_global_kind(fe, g), bessel_global_value(fe, g)});
 
-=======
-  module = ModuleOp::create(builder.getUnknownLoc());
-  builder.setInsertionPointToEnd(module.getBody());
-
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
   size_t numFuncs = bessel_module_num_functions(fe);
   for (size_t i = 0; i < numFuncs; ++i) {
     const void *fn = bessel_module_function_at(fe, i);
@@ -202,13 +177,10 @@ ModuleOp MLIRGen::generate(const BesselFrontend *fe) {
   for (size_t i = 0; i < numFuncs; ++i)
     emitFunction(bessel_module_function_at(fe, i));
 
-<<<<<<< HEAD
   // Top-level physics lines (domain / initial / operator / ... ) go into @bessel_main.
   emitMain();
   emitModuleAttrs();
 
-=======
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
   return module;
 }
 
@@ -227,10 +199,7 @@ func::FuncOp MLIRGen::emitFunction(const void *fnNode) {
   storeScalar(builder, loc, constBool(builder, loc, false), doneFlag);
 
   llvm::StringMap<Value> vars;
-<<<<<<< HEAD
   bindGlobals(vars); // parameters bound below shadow globals of the same name
-=======
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
   for (size_t p = 0; p < bessel_function_num_params(fnNode); ++p)
     vars[bessel_function_param_name(fnNode, p)] = entry.getArgument(p);
 
@@ -254,10 +223,6 @@ void MLIRGen::emitBlock(const void *blockNode, llvm::StringMap<Value> &vars, Val
       case STMT_FOR:     emitFor(stmt, vars, resultSlot, doneFlag); break;
       case STMT_WHILE:   emitWhile(stmt, vars, resultSlot, doneFlag); break;
       case STMT_ASSIGN:  emitAssign(stmt, vars); break;
-<<<<<<< HEAD
-=======
-      case STMT_PHYSICS: emitPhysics(stmt, vars); break;
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
       default: break;
     }
   }
@@ -367,13 +332,9 @@ void MLIRGen::emitWhile(const void *s, llvm::StringMap<Value> &vars, Value resul
 void MLIRGen::emitAssign(const void *s, llvm::StringMap<Value> &vars) {
   const char *name = bessel_assign_name(s);
   if (!name) return;
-<<<<<<< HEAD
   const void *rhs = bessel_assign_rhs(s);
   if (!rhs) return; // declaration without initializer
   vars[name] = buildExpr(rhs, vars);
-=======
-  vars[name] = buildExpr(bessel_assign_rhs(s), vars);
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
 }
 
 Value MLIRGen::buildExpr(const void *e, llvm::StringMap<Value> &vars) {
@@ -390,7 +351,6 @@ Value MLIRGen::buildExpr(const void *e, llvm::StringMap<Value> &vars) {
     case EXPR_VAR: {
       StringRef name = bessel_expr_var(e);
       if (auto it = vars.find(name); it != vars.end()) return it->second;
-<<<<<<< HEAD
       // Predefined names: the imaginary unit and named physical constants.
       if (name == "i") {
         auto re = builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(0.0));
@@ -413,10 +373,6 @@ Value MLIRGen::buildExpr(const void *e, llvm::StringMap<Value> &vars) {
       if (isa<ComplexType>(ty)) return builder.create<complex::MulOp>(loc, x, k);
       return builder.create<arith::MulFOp>(loc, x, k);
     }
-=======
-      llvm::report_fatal_error(llvm::Twine("Unknown variable: ") + name);
-    }
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
     case EXPR_CALL: return buildCall(e, vars);
     case EXPR_BINARY: return buildBinary(e, vars);
     case EXPR_UNARY: {
@@ -446,7 +402,6 @@ Value MLIRGen::buildCall(const void *c, llvm::StringMap<Value> &vars) {
   StringRef n = bessel_expr_call_name(c);
   Type f64 = builder.getF64Type();
 
-<<<<<<< HEAD
   // expectation(H, psi) -> bessel.expectation %H, %psi {cell_volume = dV : f64}
   // Built generically (by op name) so it does not depend on the ODS builder signature.
   if (n == "expectation" && bessel_expr_call_num_args(c) == 2) {
@@ -470,10 +425,6 @@ Value MLIRGen::buildCall(const void *c, llvm::StringMap<Value> &vars) {
     Value x = buildExpr(bessel_expr_call_arg(c, 0), vars);
     if (isa<FieldType>(x.getType()))
       llvm::report_fatal_error(llvm::Twine("'") + n + "(<field>)' needs a bessel.pointwise op, which is not generated yet");
-=======
-  if (n == "exp" || n == "log" || n == "sqrt" || n == "pow" || n == "abs") {
-    Value x = buildExpr(bessel_expr_call_arg(c, 0), vars);
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
     if (!isa<ComplexType>(x.getType())) x = coerce(builder, loc, x, f64); // math ops need floats
     bool isC = isa<ComplexType>(x.getType());
 
@@ -489,12 +440,8 @@ Value MLIRGen::buildCall(const void *c, llvm::StringMap<Value> &vars) {
 
   auto it = funcTable.find(n);
   if (it == funcTable.end())
-<<<<<<< HEAD
     llvm::report_fatal_error(llvm::Twine("Call to unknown function: ") + n +
                              (n == "integrate" ? " (integrate(...) over a field is not generated yet)" : ""));
-=======
-    llvm::report_fatal_error(llvm::Twine("Call to unknown function: ") + n);
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
   func::FuncOp f = it->second;
   FunctionType fnTy = f.getFunctionType();
 
@@ -512,11 +459,8 @@ Value MLIRGen::buildBinary(const void *b, llvm::StringMap<Value> &vars) {
   auto loc = builder.getUnknownLoc();
   Value lhs = buildExpr(bessel_expr_lhs(b), vars);
   Value rhs = buildExpr(bessel_expr_rhs(b), vars);
-<<<<<<< HEAD
   if (isa<FieldType>(lhs.getType()) || isa<FieldType>(rhs.getType()))
     llvm::report_fatal_error("arithmetic on whole fields needs a bessel.pointwise op, which is not generated yet");
-=======
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
   int op = bessel_expr_binop(b);
 
   // Logical and/or (both sides are evaluated; no short-circuiting).
@@ -574,14 +518,10 @@ Value MLIRGen::buildOperatorExpr(const void *e, llvm::StringMap<Value> &vars) {
   auto loc = builder.getUnknownLoc();
   if (bessel_expr_kind(e) == EXPR_CALL) {
     StringRef n = bessel_expr_call_name(e);
-<<<<<<< HEAD
     // Operators must be typed like the field they act on (e.g. <complex<f64>, 1>),
     // otherwise the expectation / eigensolve verifiers reject them.
     auto opTy = OperatorType::get(builder.getContext(),
                                   fieldElemTy ? fieldElemTy : builder.getF64Type(), fieldArity);
-=======
-    auto opTy = OperatorType::get(builder.getContext(), builder.getF64Type(), 1);
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
     // EDIT 1: kinetic mass must be a constant f64 so KineticOp::verify's
     // matchPattern(m_Constant) succeeds and the FloatAttr check passes.
     if (n == "kinetic") {
@@ -615,7 +555,6 @@ Value MLIRGen::buildOperatorExpr(const void *e, llvm::StringMap<Value> &vars) {
   return buildExpr(e, vars);
 }
 
-<<<<<<< HEAD
 //===----------------------------------------------------------------------===//
 // Top-level program: globals, module attributes, @bessel_main
 //===----------------------------------------------------------------------===//
@@ -912,83 +851,4 @@ void MLIRGen::emitEvolve(const void *p, llvm::StringMap<Value> &vars) {
       builder.getF64FloatAttr(t0), builder.getF64FloatAttr(t1), builder.getF64FloatAttr(dt),
       stencil);
   vars[fname] = evOp.getResult();
-=======
-void MLIRGen::emitPhysics(const void *p, llvm::StringMap<Value> &vars) {
-  auto loc = builder.getUnknownLoc();
-  switch (bessel_phys_kind(p)) {
-    case PHYS_INITIAL: {
-      int64_t rank = bessel_phys_rank(p);
-      int64_t *shape_raw = bessel_phys_shape(p);
-      llvm::ArrayRef<int64_t> shape(shape_raw, rank);
-
-      auto fieldTy = FieldType::get(builder.getContext(), convertTypeKind(bessel_phys_elem_kind(p)), bessel_phys_arity(p), shape);
-      free(shape_raw);
-
-      auto pw = builder.create<PointwiseOp>(loc, fieldTy, ValueRange{});
-      Block &body = pw.getBody().front();
-      builder.setInsertionPointToStart(&body);
-      SmallVector<Value> yields;
-      if (bessel_phys_is_list(p)) {
-        for (size_t i = 0; i < bessel_phys_num_list_items(p); ++i)
-          yields.push_back(buildExpr(bessel_phys_list_item(p, i), vars));
-      } else {
-        yields.push_back(buildExpr(bessel_phys_expr(p), vars));
-      }
-      builder.create<YieldOp>(loc, yields);
-      builder.setInsertionPointAfter(pw);
-      vars[bessel_phys_name(p)] = pw.getResult();
-      break;
-    }
-    case PHYS_COORD: {
-      for (int64_t axis = 0; axis < bessel_phys_rank(p); ++axis) {
-        const char *cname = bessel_phys_coord_name(p, axis);
-        if (!cname) continue;
-        auto c = builder.create<CoordOp>(loc, builder.getF64Type(), builder.getI64IntegerAttr(axis));
-        vars[cname] = c.getResult();
-      }
-      break;
-    }
-    case PHYS_OPERATOR: {
-      vars[bessel_phys_name(p)] = buildOperatorExpr(bessel_phys_expr(p), vars);
-      break;
-    }
-    case PHYS_OBSERVABLE: {
-      Value v = buildExpr(bessel_phys_expr(p), vars);
-      builder.create<OutputOp>(loc, v, builder.getStringAttr(bessel_phys_name(p)));
-      break;
-    }
-    case PHYS_EVOLVE: {
-      Value field = vars[bessel_phys_name(p)];
-      // EDIT 2a: non-empty stencil dict; EvolveOp::verify only rejects empty.
-      DictionaryAttr stencil = builder.getDictionaryAttr({
-          builder.getNamedAttr("from", builder.getF64FloatAttr(bessel_phys_from(p))),
-          builder.getNamedAttr("to",   builder.getF64FloatAttr(bessel_phys_to(p))),
-          builder.getNamedAttr("step", builder.getF64FloatAttr(bessel_phys_step(p))),
-      });
-      auto evOp = builder.create<EvolveOp>(
-          loc, cast<FieldType>(field.getType()), field,
-          builder.getStringAttr(bessel_phys_equation(p)),
-          builder.getF64FloatAttr(bessel_phys_from(p)),
-          builder.getF64FloatAttr(bessel_phys_to(p)),
-          builder.getF64FloatAttr(bessel_phys_step(p)),
-          stencil);
-      vars[bessel_phys_name(p)] = evOp.getResult();
-      break;
-    }
-    case PHYS_EIGENSOLVE: {
-      Value op = buildOperatorExpr(bessel_phys_op_expr(p), vars);
-      Value field = vars[bessel_phys_name(p)];
-      // EDIT 2b: non-empty stencil dict; EigensolveOp::verify only rejects empty.
-      DictionaryAttr stencil = builder.getDictionaryAttr({
-          builder.getNamedAttr("equation", builder.getStringAttr("TISE")),
-      });
-      auto es = builder.create<EigensolveOp>(
-          loc, cast<FieldType>(field.getType()), builder.getF64Type(), op, field,
-          builder.getStringAttr("TISE"), stencil);
-      vars[bessel_phys_eigen_name(p)] = es.getEigenstate();
-      vars[bessel_phys_eigenvalue_name(p)] = es.getEigenvalue();
-      break;
-    }
-  }
->>>>>>> dce4eef590204580939accf08854fbff8415efbb
 }
