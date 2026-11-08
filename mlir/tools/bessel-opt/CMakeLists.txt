@@ -7,6 +7,7 @@ target_include_directories(bessel-opt PRIVATE
 
 target_link_libraries(bessel-opt PRIVATE
   bessel_frontend
+  MLIRBesselOptimize
   MLIRBesselLowering
   MLIRBessel 
   MLIRAffineDialect
@@ -16,6 +17,7 @@ target_link_libraries(bessel-opt PRIVATE
   MLIRMathDialect
   MLIRMemRefDialect
   MLIRSCFDialect
+  MLIRVectorDialect
   MLIRIR
   MLIRParser
   MLIRPass

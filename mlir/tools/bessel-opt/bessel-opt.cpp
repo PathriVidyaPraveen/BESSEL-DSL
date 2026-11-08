@@ -1,6 +1,7 @@
 #include "Bessel/BesselDialect.h"
 #include "Bessel/EquationCodegen.h"
 #include "Bessel/LowerToAffine.h"
+#include "Bessel/Optimize.h"
 #include "MLIRGen.h"
 #include "bessel_frontend.h"
 
@@ -11,6 +12,7 @@
 #include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/Vector/IR/VectorOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/DialectRegistry.h"
 #include "mlir/IR/MLIRContext.h"
@@ -20,6 +22,7 @@
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Tools/mlir-opt/MlirOptMain.h"
+#include "mlir/Transforms/Passes.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -127,6 +130,8 @@ int runEmit(const EmitArgs &args) {
 int main(int argc, char **argv) {
   bessel::registerBesselLoweringPasses();
   bessel::registerEquationCodegenPasses();
+  bessel::registerOptimizationPasses();
+  mlir::registerTransformsPasses(); // canonicalize, cse, ...
  
   EmitArgs args;
   if (parseEmitArgs(argc, argv, args))
@@ -135,7 +140,7 @@ int main(int argc, char **argv) {
   DialectRegistry registry;
   registry.insert<bessel::BesselDialect, affine::AffineDialect, arith::ArithDialect,
                   complex::ComplexDialect, func::FuncDialect, math::MathDialect,
-                  memref::MemRefDialect, scf::SCFDialect>();
+                  memref::MemRefDialect, scf::SCFDialect, vector::VectorDialect>();
   return asMainReturnCode(
       MlirOptMain(argc, argv, "Bessel optimizer driver\n", registry));
 }

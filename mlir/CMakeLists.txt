@@ -88,4 +88,35 @@ if(BUILD_TESTING)
       FAIL_REGULAR_EXPRESSION
       "bessel\\.(alloc|pointwise|integrate|expectation|apply|laplacian|output|coord|kinetic|potential|evolve|eigensolve)")
   endforeach()
+  file(GLOB BESSEL_TB_APPLY_TESTS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/opt_apply/*.mlir")
+  foreach(test_file ${BESSEL_TB_APPLY_TESTS})
+    get_filename_component(test_name "${test_file}" NAME_WE)
+    add_test(NAME "bessel_tb_apply_${test_name}"
+      COMMAND $<TARGET_FILE:bessel-opt> "--bessel-temporal-blocking=report=true" "${test_file}")
+    set_tests_properties("bessel_tb_apply_${test_name}" PROPERTIES
+      PASS_REGULAR_EXPRESSION "temporal blocking applied")
+  endforeach()
+
+  file(GLOB BESSEL_TB_REFUSE_TESTS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/opt_refuse/*.mlir")
+  foreach(test_file ${BESSEL_TB_REFUSE_TESTS})
+    get_filename_component(test_name "${test_file}" NAME_WE)
+    add_test(NAME "bessel_tb_refuse_${test_name}"
+      COMMAND $<TARGET_FILE:bessel-opt> "--bessel-temporal-blocking=report=true" "${test_file}")
+    set_tests_properties("bessel_tb_refuse_${test_name}" PROPERTIES
+      PASS_REGULAR_EXPRESSION "temporal blocking not applied"
+      FAIL_REGULAR_EXPRESSION "temporal blocking applied")
+  endforeach()
+
+  file(GLOB BESSEL_EXAMPLES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/../examples/*.bessel")
+  foreach(ex ${BESSEL_EXAMPLES})
+    get_filename_component(test_name "${ex}" NAME_WE)
+    add_test(NAME "bessel_tb_never_${test_name}"
+      COMMAND sh -c "\"$1\" --emit-affine \"$2\" -o - | \"$1\" --bessel-optimize=report=true -o /dev/null"
+              sh $<TARGET_FILE:bessel-opt> "${ex}")
+    set_tests_properties("bessel_tb_never_${test_name}" PROPERTIES
+      FAIL_REGULAR_EXPRESSION "temporal blocking applied|error")
+  endforeach()
 endif()

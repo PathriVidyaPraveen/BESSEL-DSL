@@ -21,3 +21,20 @@ target_link_libraries(MLIRBesselLowering PUBLIC
   MLIRPass
   MLIRIR
   MLIRSupport)
+
+add_library(MLIRBesselOptimize STATIC Optimize.cpp TemporalBlocking.cpp SafeAffine.cpp)
+target_include_directories(MLIRBesselOptimize PUBLIC
+  ${CMAKE_SOURCE_DIR}/include
+  ${CMAKE_BINARY_DIR}/include)
+target_link_libraries(MLIRBesselOptimize PUBLIC
+  MLIRAffineDialect
+  MLIRAffineAnalysis
+  MLIRAffineTransforms
+  MLIRAffineUtils
+  MLIRFuncDialect
+  MLIRSCFDialect
+  MLIRVectorDialect
+  MLIRTransforms
+  MLIRPass
+  MLIRIR
+  MLIRSupport)
