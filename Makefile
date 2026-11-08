@@ -85,3 +85,19 @@ test-p5:
 	sh tests/run_p5.sh
 
 .PHONY: test-p5
+
+LLVM_ROOT ?= /usr/lib/llvm-17
+
+mlir:
+	CC="$(LLVM_ROOT)/bin/clang" CXX="$(LLVM_ROOT)/bin/clang++" cmake -S mlir -B mlir/build \
+	    -DMLIR_DIR="$(LLVM_ROOT)/lib/cmake/mlir" -DLLVM_DIR="$(LLVM_ROOT)/lib/cmake/llvm" \
+	    -DCMAKE_BUILD_TYPE=Release
+	cmake --build mlir/build -j2
+
+test-e2e:
+	sh tests/run_e2e.sh
+
+test-opt:
+	LLVM_ROOT=$(LLVM_ROOT) sh tests/run_opt_check.sh
+
+.PHONY: mlir test-e2e test-opt
