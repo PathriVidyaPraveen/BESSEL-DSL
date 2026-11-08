@@ -313,16 +313,12 @@ static void expand_op(SemaCtx *ctx, Node *def, const char *field, double coef,
         Symbol *hs = sema_lookup(ctx, "hbar");
         double hb, m; Dim d;
         if (!hs || !hs->decl || hs->decl->nkids < 3 || !sema_const_real(ctx, hs->decl->kids[2], &hb, &d)) {
-            if (report) {
-                sema_error(ctx, prim, "kinetic() needs a constant 'hbar'"); 
-                return;
-            }
+            if (report) sema_error(ctx, prim, "kinetic() needs a constant 'hbar'");
+            return;
         }
         if (!marg || !sema_const_real(ctx, marg, &m, &d) || m == 0.0) {
-            if (report) {
-                sema_error(ctx, prim, "kinetic() mass must be a nonzero constant"); 
-                return;
-            }
+            if (report) sema_error(ctx, prim, "kinetic() mass must be a nonzero constant");
+            return;
         }
         double kval = c2 * (-(hb * hb) / (2.0 * m));
         Node *cnode = nd_real(K_REAL_LIT, "RealLit", prim->line, prim->column, kval);
@@ -834,6 +830,14 @@ void sema_check_equation(SemaCtx *ctx, Node *eq) {
         else if (!strcmp(cls, "TISE")) {
             if (nk != 1) sema_error(ctx, eq, "TISE needs exactly one kinetic term");
             if (nn != 0) sema_error(ctx, eq, "TISE must not contain a nonlinear term");
+            /* H = c * laplacian + V has a lowest eigenvalue only when c < 0
+             * (c = -hbar^2 / 2m); with c > 0 the spectrum has no bottom */
+            for (int i = 0; i < nt; i++)
+                if (terms[i].kind == SEM_TERM_KINETIC && !(terms[i].value < 0.0))
+                    sema_error(ctx, eq, "TISE kinetic coefficient must be negative (H = -hbar^2/(2m) laplacian(psi) + V psi)");
+            /* the TISE solver handles a one-component field only */
+            if (lt->arity != 1)
+                sema_error(ctx, eq, "TISE field must have one component (a spinor TISE is not supported)");
         }
     }
     free(terms);

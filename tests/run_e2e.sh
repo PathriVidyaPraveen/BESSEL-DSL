@@ -1,6 +1,5 @@
 #!/bin/sh
-# : end-to-end test of the whole compiler through the driver.
-#   sh tests/run_e2e.sh            (from the repo root, after building mlir/)
+# End-to-end test of the whole compiler through the driver.
 
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -75,7 +74,8 @@ sed 's/real omega = 1.0;/real omega = 1.0; real bad = 2i;/' "$EX3" > "$B/lexical
 sed 's/real omega = 1.0;/real omega = 1.0 real x2 = 3.0;/' "$EX3" > "$B/syntax.bessel"
 sed 's/dirichlet(0.0);/absorbing(width = 1.0, strength = 0.1);/' "$EX3" > "$B/semantic.bessel"
 sed 's/-(hbar \* hbar \/ (2 \* mass)) \* laplacian/(hbar * hbar \/ (2 * mass)) * laplacian/' \
-    "$EX3" > "$B/backend.bessel"
+    "$EX3" > "$B/tise_sign.bessel"
+sed 's/field psi : complex;/field psi : complex[2];/' "$EX3" > "$B/tise_arity.bessel"
 expect_exit "valid program"          0 "$BESSEL" "$EX3" -o "$B/ok"
 expect_exit "lexical error"          1 "$BESSEL" "$B/lexical.bessel" -o "$B/x"
 expect_exit "syntax error"           1 "$BESSEL" "$B/syntax.bessel" -o "$B/x"
@@ -83,7 +83,10 @@ expect_exit "semantic error"         3 "$BESSEL" "$B/semantic.bessel" -o "$B/x"
 expect_exit "missing input file"     1 "$BESSEL" "$B/no_such_file.bessel"
 expect_exit "unknown option"         2 "$BESSEL" --no-such-option "$EX3"
 expect_exit "no input"               2 "$BESSEL"
-expect_exit "back-end error (positive kinetic sign)" 4 "$BESSEL" "$B/backend.bessel" -o "$B/x"
+expect_exit "semantic error (TISE kinetic sign)" 3 "$BESSEL" "$B/tise_sign.bessel" -o "$B/x"
+expect_exit "semantic error (TISE spinor field)" 3 "$BESSEL" "$B/tise_arity.bessel" -o "$B/x"
+# a .mlir input without bessel_main cannot become a program: back-end error
+expect_exit "back-end error (no bessel_main)" 4 "$BESSEL" "$ROOT/mlir/test/opt_refuse/call_in_body.mlir" -o "$B/x"
 
 # ---- 3. emit stages ----
 for k in stencil bessel affine llvm; do
