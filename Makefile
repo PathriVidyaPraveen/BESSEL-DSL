@@ -78,3 +78,10 @@ test-p1: $(BUILD)/bessel
 	BIN=$(BUILD)/bessel sh tests/test_person1.sh
 
 .PHONY: test-p1
+
+# Person 5: TDSE / GPE code generation, end to end against the reference
+# programs (needs the MLIR build in mlir/build and LLVM_ROOT set).
+test-p5:
+	sh tests/run_p5.sh
+
+.PHONY: test-p5

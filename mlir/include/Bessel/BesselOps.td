@@ -257,6 +257,21 @@ def Bessel_ScaleRightOp : Bessel_Op<"scale_right"> {
   let hasVerifier = 1;
 }
 
+// User-defined matrix operator (spec 3.4.6): `operator U = R;` with a k x k
+// array R acts on the k components of a field at every grid point.
+def Bessel_MatrixOp : Bessel_Op<"matrix", [Pure]> {
+  let summary = "Operator given by a constant k x k matrix on the field components";
+  let description = [{
+    `re` and `im` hold the real and imaginary parts of the matrix entries in
+    row-major order (k*k values each); k is the arity of the result type.
+    (U psi)_c = sum_d U[c][d] psi_d at every grid point.
+  }];
+  let arguments = (ins DenseF64ArrayAttr:$re, DenseF64ArrayAttr:$im);
+  let results = (outs Bessel_OperatorType:$result);
+  let assemblyFormat = "attr-dict `:` type($result)";
+  let hasVerifier = 1;
+}
+
 // Momentum operator
 def Bessel_MomentumOp : Bessel_Op<"momentum"> {
   let summary = "Construct the one-dimensional momentum operator";
@@ -301,7 +316,23 @@ def Bessel_AbsorbingOp : Bessel_Op<"absorbing"> {
 // Time evolution placeholder
 def Bessel_EvolveOp : Bessel_Op<"evolve"> {
   let summary = "Represent time evolution of a field without implementing it";
+  let description = [{
+    Time evolution of `field` from `from` to `to` in steps of `step` under the
+    governing equation (TDSE or GPE). No loops are encoded here: the
+    equation-class code generation (--bessel-equation-codegen) expands it.
+
+    The optional `potential` operand is the real field V(x) = sum of all
+    potential-term coefficients of the equation, evaluated per grid point.
+    The `stencil` dictionary describes the rest of the equation:
+      kinetic         (f64) coefficient c of c * laplacian(psi)
+      hbar            (f64) the hbar of the left-hand side i*hbar*ddt(psi)
+      nsteps          (i64) number of time steps
+      nonlinear       (f64) GPE coefficient g of g*abs(psi)^2*psi
+      picard_tol      (f64) GPE Picard tolerance on max |u(k+1) - u(k)|
+      picard_max_iter (i64) GPE Picard iteration limit per time step
+  }];
   let arguments = (ins Bessel_FieldType:$field,
+                       Optional<Bessel_FieldType>:$potential,
                        StrAttr:$equation,
                        F64Attr:$from,
                        F64Attr:$to,
@@ -309,7 +340,8 @@ def Bessel_EvolveOp : Bessel_Op<"evolve"> {
                        DictionaryAttr:$stencil);
   let results = (outs Bessel_FieldType:$result);
   let assemblyFormat =
-      "$field attr-dict `:` type($field) `->` type($result)";
+      "$field (`potential` `(` $potential^ `:` type($potential) `)`)? "
+      "attr-dict `:` type($field) `->` type($result)";
   let hasVerifier = 1;
 }
 

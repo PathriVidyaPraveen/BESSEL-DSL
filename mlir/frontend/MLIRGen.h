@@ -35,10 +35,15 @@ private:
   // arith.constant at the top of every function and @bessel_main.
   struct GlobalConst {
     std::string name;
-    int kind; // 0 = int, 1 = real
+    int kind; // 0 = int, 1 = real, 2 = complex, 3 = bool
     double value;
+    double im; // imaginary part of a complex global
   };
   std::vector<GlobalConst> globals;
+  // Global arrays (`complex R[2][2] = {...};`) by name: declaration nodes.
+  llvm::StringMap<const void *> globalArrays;
+  // Entry block of the function being emitted; locals are allocated there.
+  mlir::Block *entryBlock = nullptr;
 
   // Element type / arity of the field being declared; operators are typed to match.
   mlir::Type fieldElemTy;
@@ -47,11 +52,26 @@ private:
   mlir::func::FuncOp emitFunction(const void *fnNode);
   void emitBlock(const void *blockNode, llvm::StringMap<mlir::Value> &vars,
                  mlir::Value resultSlot, mlir::Value doneFlag);
+  void emitStmt(const void *stmtNode, llvm::StringMap<mlir::Value> &vars,
+                mlir::Value resultSlot, mlir::Value doneFlag);
+  void emitDecl(const void *declNode, llvm::StringMap<mlir::Value> &vars);
+  void emitDoWhile(const void *stmtNode, llvm::StringMap<mlir::Value> &vars,
+                   mlir::Value resultSlot, mlir::Value doneFlag);
+  mlir::Value entryAlloca(mlir::MemRefType ty);
+  mlir::MemRefType arrayType(const void *declNode);
+  void storeInitList(mlir::Value mem, const void *list,
+                     llvm::SmallVectorImpl<int64_t> &prefix,
+                     llvm::StringMap<mlir::Value> &vars);
+  // a[i][j] -> the array's memref and the index values
+  mlir::Value arrayAccess(const void *indexExpr, llvm::StringMap<mlir::Value> &vars,
+                          llvm::SmallVectorImpl<mlir::Value> &indices);
 
   mlir::Value buildExpr(const void *exprNode, llvm::StringMap<mlir::Value> &vars);
   mlir::Value buildBinary(const void *exprNode, llvm::StringMap<mlir::Value> &vars);
+  mlir::Value arithBinary(int op, mlir::Value lhs, mlir::Value rhs);
   mlir::Value buildCall(const void *exprNode, llvm::StringMap<mlir::Value> &vars);
   mlir::Value buildOperatorExpr(const void *exprNode, llvm::StringMap<mlir::Value> &vars);
+  mlir::Value matrixOperator(llvm::StringRef arrayName);
 
   void emitReturn(const void *stmtNode, llvm::StringMap<mlir::Value> &vars,
                   mlir::Value resultSlot, mlir::Value doneFlag);
@@ -72,6 +92,10 @@ private:
   void emitBoundary(llvm::StringMap<mlir::Value> &vars);
   void emitEquation(const void *item, llvm::StringMap<mlir::Value> &vars);
   void emitEvolve(const void *item, llvm::StringMap<mlir::Value> &vars);
+  // Sum of the potential-term coefficients of the equation as one real field
+  // (a bessel.pointwise over the grid of `fieldTy`); null if there are none.
+  mlir::Value buildPotentialField(llvm::ArrayRef<const void *> coeffs, mlir::Type fieldTy,
+                                  llvm::StringMap<mlir::Value> &vars);
 
   mlir::Type convertTypeKind(int kind);
 };

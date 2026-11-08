@@ -1,4 +1,14 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <time.h>
 #include "bessel_runtime.h"
+
+double bessel_wall_time(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+}
 
 void bessel_print_scalar(const char *name, double val) {
     printf("%s = %.15g\n", name, val);

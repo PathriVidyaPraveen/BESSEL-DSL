@@ -10,6 +10,7 @@
 #include "mlir/IR/OpDefinition.h" // Needed for OpTrait::IsTerminator
 #include "llvm/Support/ErrorHandling.h"
 
+#include <cmath>
 #include <cstdlib>
 
 using namespace mlir;
@@ -19,12 +20,14 @@ using namespace bessel;
 // NOTE: bessel_expr_kind / bessel_stmt_kind in bessel_frontend.c must RETURN
 // these values (they map from the parser's K_* kinds). Top-level physics
 // items use the BESSEL_ITEM_* enum from bessel_frontend.h.
-enum ExprKind { EXPR_INT = 0, EXPR_FLOAT = 1, EXPR_COMPLEX = 2, EXPR_VAR = 3, EXPR_CALL = 4, EXPR_BINARY = 5, EXPR_UNARY = 6, EXPR_ANNOT = 7 };
+enum ExprKind { EXPR_INT = 0, EXPR_FLOAT = 1, EXPR_COMPLEX = 2, EXPR_VAR = 3, EXPR_CALL = 4, EXPR_BINARY = 5, EXPR_UNARY = 6, EXPR_ANNOT = 7,
+                EXPR_BOOL = 8, EXPR_INDEX = 9, EXPR_INITLIST = 10 };
 
 enum BinOpKind { OP_ADD = 0, OP_SUB = 1, OP_MUL = 2, OP_DIV = 3, OP_POW = 4, OP_MOD = 5,
                  OP_LT = 6, OP_LE = 7, OP_GT = 8, OP_GE = 9, OP_EQ = 10, OP_NE = 11,
                  OP_AND = 12, OP_OR = 13 };
-enum StmtKind { STMT_RETURN = 0, STMT_IF = 1, STMT_FOR = 2, STMT_WHILE = 3, STMT_ASSIGN = 4 };
+enum StmtKind { STMT_RETURN = 0, STMT_IF = 1, STMT_FOR = 2, STMT_WHILE = 3, STMT_ASSIGN = 4,
+                STMT_DECL = 5, STMT_BLOCK = 6, STMT_DOWHILE = 7 };
 
 //===----------------------------------------------------------------------===//
 // File-local helpers
@@ -37,6 +40,16 @@ Value loadScalar(OpBuilder &b, Location loc, Value slot) {
 }
 void storeScalar(OpBuilder &b, Location loc, Value v, Value slot) {
   b.create<memref::StoreOp>(loc, v, slot, ValueRange{});
+}
+
+// A local scalar lives in a rank-0 memref; an array in a ranked memref.
+bool isSlot(Value v) {
+  auto m = dyn_cast<MemRefType>(v.getType());
+  return m && m.getRank() == 0;
+}
+bool isArray(Value v) {
+  auto m = dyn_cast<MemRefType>(v.getType());
+  return m && m.getRank() > 0;
 }
 
 Value constBool(OpBuilder &b, Location loc, bool v) {
@@ -64,6 +77,8 @@ Value coerce(OpBuilder &b, Location loc, Value v, Type to) {
     Value re = coerce(b, loc, v, et);
     return b.create<complex::CreateOp>(loc, to, re, zeroOf(b, loc, et));
   }
+  if (auto fc = dyn_cast<ComplexType>(from)) // complex -> real part
+    return coerce(b, loc, b.create<complex::ReOp>(loc, fc.getElementType(), v), to);
   if (isa<FloatType>(to)) {
     if (auto fi = dyn_cast<IntegerType>(from)) {
       if (fi.getWidth() == 1) return b.create<arith::UIToFPOp>(loc, to, v);
@@ -104,6 +119,11 @@ Value toI64(OpBuilder &b, Location loc, Value v) {
   return coerce(b, loc, v, i64);
 }
 
+Value toIndex(OpBuilder &b, Location loc, Value v) {
+  if (v.getType().isIndex()) return v;
+  return b.create<arith::IndexCastOp>(loc, b.getIndexType(), toI64(b, loc, v));
+}
+
 // scf.if / scf.while conditions must be i1.
 Value toBool(OpBuilder &b, Location loc, Value v) {
   Type t = v.getType();
@@ -113,6 +133,12 @@ Value toBool(OpBuilder &b, Location loc, Value v) {
   if (isa<FloatType>(t))
     return b.create<arith::CmpFOp>(loc, arith::CmpFPredicate::UNE, v, zeroOf(b, loc, t));
   return v;
+}
+
+// !done : no return has happened yet
+Value notDone(OpBuilder &b, Location loc, Value doneFlag) {
+  Value done = loadScalar(b, loc, doneFlag);
+  return b.create<arith::XOrIOp>(loc, done, constBool(b, loc, true));
 }
 
 void ensureYield(OpBuilder &b, Block *blk, Location loc) {
@@ -158,14 +184,24 @@ ModuleOp MLIRGen::generate(const BesselFrontend *fe) {
   globals.clear();
   for (size_t g = 0; g < bessel_num_globals(fe); ++g)
     if (const char *gn = bessel_global_name(fe, g))
-      globals.push_back({gn, bessel_global_kind(fe, g), bessel_global_value(fe, g)});
+      globals.push_back({gn, bessel_global_kind(fe, g), bessel_global_value(fe, g),
+                         bessel_global_value_im(fe, g)});
+  globalArrays.clear();
+  for (size_t g = 0; g < bessel_num_global_arrays(fe); ++g)
+    if (const void *d = bessel_global_array_at(fe, g))
+      if (const char *n = bessel_assign_name(d)) globalArrays[n] = d;
 
   size_t numFuncs = bessel_module_num_functions(fe);
   for (size_t i = 0; i < numFuncs; ++i) {
     const void *fn = bessel_module_function_at(fe, i);
     SmallVector<Type> args;
-    for (size_t p = 0; p < bessel_function_num_params(fn); ++p)
-      args.push_back(convertTypeKind(bessel_function_param_kind(fn, p)));
+    for (size_t p = 0; p < bessel_function_num_params(fn); ++p) {
+      Type et = convertTypeKind(bessel_function_param_kind(fn, p));
+      SmallVector<int64_t> shape; // array parameter: passed by reference
+      for (int k = 0; k < bessel_function_param_rank(fn, p); ++k)
+        shape.push_back(bessel_function_param_dim(fn, p, k));
+      args.push_back(shape.empty() ? et : (Type)MemRefType::get(shape, et));
+    }
 
     auto retTy = convertTypeKind(bessel_function_return_kind(fn));
     auto fnTy = builder.getFunctionType(args, retTy);
@@ -188,6 +224,7 @@ func::FuncOp MLIRGen::emitFunction(const void *fnNode) {
   Location loc = builder.getUnknownLoc();
   auto f = funcTable[bessel_function_name(fnNode)];
   Block &entry = *f.addEntryBlock();
+  entryBlock = &entry;
   builder.setInsertionPointToStart(&entry);
 
   Type retTy = f.getFunctionType().getResult(0);
@@ -200,8 +237,17 @@ func::FuncOp MLIRGen::emitFunction(const void *fnNode) {
 
   llvm::StringMap<Value> vars;
   bindGlobals(vars); // parameters bound below shadow globals of the same name
-  for (size_t p = 0; p < bessel_function_num_params(fnNode); ++p)
-    vars[bessel_function_param_name(fnNode, p)] = entry.getArgument(p);
+  // Scalar parameters are copied into slots (locals live in memory so that
+  // assignments inside if / loops are seen after them); arrays are by reference.
+  for (size_t p = 0; p < bessel_function_num_params(fnNode); ++p) {
+    Value arg = entry.getArgument(p);
+    if (!isa<MemRefType>(arg.getType())) {
+      Value slot = entryAlloca(MemRefType::get({}, arg.getType()));
+      storeScalar(builder, loc, arg, slot);
+      arg = slot;
+    }
+    vars[bessel_function_param_name(fnNode, p)] = arg;
+  }
 
   emitBlock(bessel_function_body(fnNode), vars, resultSlot, doneFlag);
 
@@ -214,18 +260,98 @@ func::FuncOp MLIRGen::emitFunction(const void *fnNode) {
 
 void MLIRGen::emitBlock(const void *blockNode, llvm::StringMap<Value> &vars, Value resultSlot, Value doneFlag) {
   if (!blockNode) return;
-  for (size_t i = 0; i < bessel_block_num_stmts(blockNode); ++i) {
-    const void *stmt = bessel_block_stmt_at(blockNode, i);
-    if (!stmt) continue;
-    switch (bessel_stmt_kind(stmt)) {
-      case STMT_RETURN:  emitReturn(stmt, vars, resultSlot, doneFlag); break;
-      case STMT_IF:      emitIf(stmt, vars, resultSlot, doneFlag); break;
-      case STMT_FOR:     emitFor(stmt, vars, resultSlot, doneFlag); break;
-      case STMT_WHILE:   emitWhile(stmt, vars, resultSlot, doneFlag); break;
-      case STMT_ASSIGN:  emitAssign(stmt, vars); break;
-      default: break;
+  for (size_t i = 0; i < bessel_block_num_stmts(blockNode); ++i)
+    emitStmt(bessel_block_stmt_at(blockNode, i), vars, resultSlot, doneFlag);
+}
+
+// One statement. if / for / while bodies are statements too (not always blocks).
+void MLIRGen::emitStmt(const void *stmt, llvm::StringMap<Value> &vars, Value resultSlot, Value doneFlag) {
+  if (!stmt) return;
+  switch (bessel_stmt_kind(stmt)) {
+    case STMT_RETURN:  emitReturn(stmt, vars, resultSlot, doneFlag); break;
+    case STMT_IF:      emitIf(stmt, vars, resultSlot, doneFlag); break;
+    case STMT_FOR:     emitFor(stmt, vars, resultSlot, doneFlag); break;
+    case STMT_WHILE:   emitWhile(stmt, vars, resultSlot, doneFlag); break;
+    case STMT_DOWHILE: emitDoWhile(stmt, vars, resultSlot, doneFlag); break;
+    case STMT_ASSIGN:  emitAssign(stmt, vars); break;
+    case STMT_DECL:    emitDecl(stmt, vars); break;
+    case STMT_BLOCK: {
+      llvm::StringMap<Value> inner = vars; // declarations end with the block
+      emitBlock(stmt, inner, resultSlot, doneFlag);
+      break;
     }
+    default: break;
   }
+}
+
+Value MLIRGen::entryAlloca(MemRefType ty) {
+  OpBuilder::InsertionGuard guard(builder);
+  builder.setInsertionPointToStart(entryBlock); // once per function, not per loop iteration
+  return builder.create<memref::AllocaOp>(builder.getUnknownLoc(), ty);
+}
+
+MemRefType MLIRGen::arrayType(const void *d) {
+  SmallVector<int64_t> shape;
+  for (int k = 0; k < bessel_decl_rank(d); ++k) shape.push_back(bessel_decl_dim(d, k));
+  return MemRefType::get(shape, convertTypeKind(bessel_decl_kind(d)));
+}
+
+// {{a, b}, {c, d}} -> one store per element
+void MLIRGen::storeInitList(Value mem, const void *list, SmallVectorImpl<int64_t> &prefix,
+                            llvm::StringMap<Value> &vars) {
+  Location loc = builder.getUnknownLoc();
+  auto ty = cast<MemRefType>(mem.getType());
+  for (size_t i = 0; i < bessel_initlist_num(list); ++i) {
+    const void *item = bessel_initlist_item(list, i);
+    prefix.push_back((int64_t)i);
+    if (bessel_expr_kind(item) == EXPR_INITLIST) {
+      storeInitList(mem, item, prefix, vars);
+    } else {
+      SmallVector<Value> idx;
+      for (int64_t k : prefix) idx.push_back(builder.create<arith::ConstantIndexOp>(loc, k));
+      builder.create<memref::StoreOp>(loc, coerce(builder, loc, buildExpr(item, vars), ty.getElementType()),
+                                      mem, idx);
+    }
+    prefix.pop_back();
+  }
+}
+
+// `real x = e;` (slot) or `complex m[2][2] = {...};` (array)
+void MLIRGen::emitDecl(const void *d, llvm::StringMap<Value> &vars) {
+  Location loc = builder.getUnknownLoc();
+  const char *name = bessel_assign_name(d);
+  const void *init = bessel_assign_rhs(d);
+  if (!name) return;
+  if (bessel_decl_rank(d) > 0) {
+    Value mem = entryAlloca(arrayType(d));
+    if (init && bessel_expr_kind(init) == EXPR_INITLIST) {
+      SmallVector<int64_t> prefix;
+      storeInitList(mem, init, prefix, vars);
+    }
+    vars[name] = mem;
+    return;
+  }
+  Type et = convertTypeKind(bessel_decl_kind(d));
+  Value slot = entryAlloca(MemRefType::get({}, et));
+  storeScalar(builder, loc, init ? coerce(builder, loc, buildExpr(init, vars), et) : zeroOf(builder, loc, et), slot);
+  vars[name] = slot;
+}
+
+// a[i][j] -> memref of a and the index values
+Value MLIRGen::arrayAccess(const void *e, llvm::StringMap<Value> &vars, SmallVectorImpl<Value> &indices) {
+  Location loc = builder.getUnknownLoc();
+  SmallVector<const void *> idx;
+  while (bessel_expr_kind(e) == EXPR_INDEX) {
+    idx.push_back(bessel_expr_index_idx(e));
+    e = bessel_expr_index_base(e);
+  }
+  const char *name = bessel_expr_var(e);
+  auto it = name ? vars.find(name) : vars.end();
+  if (it == vars.end() || !isArray(it->second))
+    llvm::report_fatal_error(llvm::Twine("indexing a name that is not an array: ") + (name ? name : "?"));
+  for (auto r = idx.rbegin(); r != idx.rend(); ++r)
+    indices.push_back(toIndex(builder, loc, buildExpr(*r, vars)));
+  return it->second;
 }
 
 void MLIRGen::emitReturn(const void *r, llvm::StringMap<Value> &vars, Value resultSlot, Value doneFlag) {
@@ -262,50 +388,70 @@ void MLIRGen::emitIf(const void *s, llvm::StringMap<Value> &vars, Value resultSl
     Block *thenBlk = &ifOp.getThenRegion().front();
     builder.setInsertionPointToStart(thenBlk);
     llvm::StringMap<Value> thenVars = vars;
-    emitBlock(bessel_if_then(s), thenVars, resultSlot, doneFlag);
+    emitStmt(bessel_if_then(s), thenVars, resultSlot, doneFlag);
     ensureYield(builder, thenBlk, loc);
 
     if (hasElse) {
       Block *elseBlk = &ifOp.getElseRegion().front();
       builder.setInsertionPointToStart(elseBlk);
       llvm::StringMap<Value> elseVars = vars;
-      emitBlock(bessel_if_else(s), elseVars, resultSlot, doneFlag);
+      emitStmt(bessel_if_else(s), elseVars, resultSlot, doneFlag);
       ensureYield(builder, elseBlk, loc);
     }
   }
   builder.setInsertionPointAfter(ifOp);
 }
 
+// Counted loops `for (int k = a; k < b; k = k + c)` (k not written in the body,
+// b not changed by it) become scf.for; every other loop (real / complex loop
+// variable, other conditions or updates) becomes scf.while.
 void MLIRGen::emitFor(const void *s, llvm::StringMap<Value> &vars, Value resultSlot, Value doneFlag) {
   Location loc = builder.getUnknownLoc();
+  llvm::StringMap<Value> loopVars = vars; // the init declaration is local to the loop
 
-  Value lb = toI64(builder, loc, buildExpr(bessel_for_lower(s), vars));
-  Value ub = toI64(builder, loc, buildExpr(bessel_for_upper(s), vars));
-  const void *stepNode = bessel_for_step(s);
-  Value st = stepNode ? toI64(builder, loc, buildExpr(stepNode, vars))
-                      : (Value)builder.create<arith::ConstantOp>(loc, builder.getI64IntegerAttr(1));
+  const char *ivName = nullptr;
+  const void *lo = nullptr, *up = nullptr;
+  int inclusive = 0;
+  int64_t stepVal = 1;
+  if (bessel_for_counted(s, &ivName, &lo, &up, &inclusive, &stepVal)) {
+    Value lb = toI64(builder, loc, buildExpr(lo, loopVars));
+    Value ub = toI64(builder, loc, buildExpr(up, loopVars));
+    if (inclusive)
+      ub = builder.create<arith::AddIOp>(loc, ub, builder.create<arith::ConstantOp>(loc, builder.getI64IntegerAttr(1)));
+    Value st = builder.create<arith::ConstantIndexOp>(loc, stepVal);
 
-  // No iter_args: the done flag lives in memory, so nothing is loop-carried.
-  auto loop = builder.create<scf::ForOp>(loc, lb, ub, st);
+    // No iter_args: the done flag lives in memory, so nothing is loop-carried.
+    auto loop = builder.create<scf::ForOp>(loc, toIndex(builder, loc, lb), toIndex(builder, loc, ub), st);
+    {
+      OpBuilder::InsertionGuard guard(builder);
+      builder.setInsertionPointToStart(loop.getBody()); // body already ends in scf.yield
+      loopVars[ivName] = builder.create<arith::IndexCastOp>(loc, builder.getI64Type(), loop.getInductionVar());
 
-  {
-    OpBuilder::InsertionGuard guard(builder);
-    builder.setInsertionPointToStart(loop.getBody()); // body already ends in scf.yield
-
-    llvm::StringMap<Value> loopVars = vars;
-    if (const char *ivName = bessel_for_ivar(s))
-      loopVars[ivName] = loop.getInductionVar();
-
-    // Skip the iteration if a return has already happened.
-    Value done = loadScalar(builder, loc, doneFlag);
-    Value notDone = builder.create<arith::XOrIOp>(loc, done, constBool(builder, loc, true));
-    auto guardIf = builder.create<scf::IfOp>(loc, notDone, false);
-    Block *thenBlk = &guardIf.getThenRegion().front();
-    builder.setInsertionPointToStart(thenBlk);
-    emitBlock(bessel_for_body(s), loopVars, resultSlot, doneFlag);
-    ensureYield(builder, thenBlk, loc);
+      // Skip the iteration if a return has already happened.
+      auto guardIf = builder.create<scf::IfOp>(loc, notDone(builder, loc, doneFlag), false);
+      Block *thenBlk = &guardIf.getThenRegion().front();
+      builder.setInsertionPointToStart(thenBlk);
+      emitStmt(bessel_for_body(s), loopVars, resultSlot, doneFlag);
+      ensureYield(builder, thenBlk, loc);
+    }
+    builder.setInsertionPointAfter(loop);
+    return;
   }
-  builder.setInsertionPointAfter(loop);
+
+  // init; while (cond && !done) { body; update; }
+  emitStmt(bessel_for_init(s), loopVars, resultSlot, doneFlag);
+  auto whileOp = builder.create<scf::WhileOp>(loc, TypeRange{}, ValueRange{});
+  builder.createBlock(&whileOp.getBefore());
+  Value cond = bessel_for_cond(s) ? toBool(builder, loc, buildExpr(bessel_for_cond(s), loopVars))
+                                  : constBool(builder, loc, true);
+  builder.create<scf::ConditionOp>(loc, builder.create<arith::AndIOp>(loc, cond, notDone(builder, loc, doneFlag)),
+                                   ValueRange{});
+  builder.createBlock(&whileOp.getAfter());
+  llvm::StringMap<Value> bodyVars = loopVars;
+  emitStmt(bessel_for_body(s), bodyVars, resultSlot, doneFlag);
+  emitStmt(bessel_for_update(s), loopVars, resultSlot, doneFlag);
+  builder.create<scf::YieldOp>(loc);
+  builder.setInsertionPointAfter(whileOp);
 }
 
 void MLIRGen::emitWhile(const void *s, llvm::StringMap<Value> &vars, Value resultSlot, Value doneFlag) {
@@ -323,18 +469,53 @@ void MLIRGen::emitWhile(const void *s, llvm::StringMap<Value> &vars, Value resul
   // "after" region: loop body.
   builder.createBlock(&whileOp.getAfter());
   llvm::StringMap<Value> loopVars = vars;
-  emitBlock(bessel_while_body(s), loopVars, resultSlot, doneFlag);
+  emitStmt(bessel_while_body(s), loopVars, resultSlot, doneFlag);
   builder.create<scf::YieldOp>(loc);
 
   builder.setInsertionPointAfter(whileOp);
 }
 
+// do body while (cond);  ->  scf.while whose "before" region runs the body,
+// then evaluates the condition.
+void MLIRGen::emitDoWhile(const void *s, llvm::StringMap<Value> &vars, Value resultSlot, Value doneFlag) {
+  Location loc = builder.getUnknownLoc();
+  auto whileOp = builder.create<scf::WhileOp>(loc, TypeRange{}, ValueRange{});
+  builder.createBlock(&whileOp.getBefore());
+  llvm::StringMap<Value> loopVars = vars;
+  emitStmt(bessel_while_body(s), loopVars, resultSlot, doneFlag);
+  Value cond = toBool(builder, loc, buildExpr(bessel_while_cond(s), vars));
+  builder.create<scf::ConditionOp>(loc, builder.create<arith::AndIOp>(loc, cond, notDone(builder, loc, doneFlag)),
+                                   ValueRange{});
+  builder.createBlock(&whileOp.getAfter());
+  builder.create<scf::YieldOp>(loc);
+  builder.setInsertionPointAfter(whileOp);
+}
+
+// x = e;  x += e;  a[i][j] -= e;  ... : store into the variable's memory
 void MLIRGen::emitAssign(const void *s, llvm::StringMap<Value> &vars) {
-  const char *name = bessel_assign_name(s);
-  if (!name) return;
-  const void *rhs = bessel_assign_rhs(s);
-  if (!rhs) return; // declaration without initializer
-  vars[name] = buildExpr(rhs, vars);
+  Location loc = builder.getUnknownLoc();
+  const void *lv = bessel_assign_lvalue(s);
+  StringRef op = bessel_assign_op(s);
+  Value rhs = buildExpr(bessel_assign_rhs(s), vars);
+
+  Value mem;
+  SmallVector<Value> indices;
+  if (bessel_expr_kind(lv) == EXPR_INDEX) {
+    mem = arrayAccess(lv, vars, indices);
+  } else {
+    const char *name = bessel_assign_name(s);
+    auto it = name ? vars.find(name) : vars.end();
+    if (it == vars.end() || !isSlot(it->second))
+      llvm::report_fatal_error(llvm::Twine("assignment to a name that is not a local variable: ") +
+                               (name ? name : "?"));
+    mem = it->second;
+  }
+  if (op != "=") {
+    Value cur = builder.create<memref::LoadOp>(loc, mem, indices);
+    rhs = arithBinary(op == "+=" ? OP_ADD : op == "-=" ? OP_SUB : op == "*=" ? OP_MUL : OP_DIV, cur, rhs);
+  }
+  Type et = cast<MemRefType>(mem.getType()).getElementType();
+  builder.create<memref::StoreOp>(loc, coerce(builder, loc, rhs, et), mem, indices);
 }
 
 
@@ -463,7 +644,8 @@ Value MLIRGen::buildExpr(const void *e, llvm::StringMap<Value> &vars) {
     }
     case EXPR_VAR: {
       StringRef name = bessel_expr_var(e);
-      if (auto it = vars.find(name); it != vars.end()) return it->second;
+      if (auto it = vars.find(name); it != vars.end())
+        return isSlot(it->second) ? loadScalar(builder, loc, it->second) : it->second;
       // Predefined names: the imaginary unit and named physical constants.
       if (name == "i") {
         auto re = builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(0.0));
@@ -485,6 +667,12 @@ Value MLIRGen::buildExpr(const void *e, llvm::StringMap<Value> &vars) {
       k = coerce(builder, loc, k, ty);
       if (isa<ComplexType>(ty)) return builder.create<complex::MulOp>(loc, x, k);
       return builder.create<arith::MulFOp>(loc, x, k);
+    }
+    case EXPR_BOOL: return constBool(builder, loc, bessel_expr_bool(e) != 0);
+    case EXPR_INDEX: {
+      SmallVector<Value> indices;
+      Value mem = arrayAccess(e, vars, indices);
+      return builder.create<memref::LoadOp>(loc, mem, indices);
     }
     case EXPR_CALL: return buildCall(e, vars);
     case EXPR_BINARY: return buildBinary(e, vars);
@@ -518,7 +706,7 @@ Value MLIRGen::buildCall(const void *c, llvm::StringMap<Value> &vars) {
   // expectation(H, psi) -> bessel.expectation %H, %psi {cell_volume = dV : f64}
   // Built generically (by op name) so it does not depend on the ODS builder signature.
   if (n == "expectation" && bessel_expr_call_num_args(c) == 2) {
-     Value op = buildExpr(bessel_expr_call_arg(c, 0), vars);
+     Value op = buildOperatorExpr(bessel_expr_call_arg(c, 0), vars);
     Value fld = buildExpr(bessel_expr_call_arg(c, 1), vars);
 
     Type resultType = cast<FieldType>(fld.getType()).getElementType();
@@ -564,6 +752,45 @@ Value MLIRGen::buildCall(const void *c, llvm::StringMap<Value> &vars) {
     if (n == "sqrt") return isC ? (Value)builder.create<complex::SqrtOp>(loc, x) : (Value)builder.create<math::SqrtOp>(loc, x);
   }
 
+  // The other predefined functions of spec 2.1.8.
+  if (!funcTable.count(n) && bessel_expr_call_num_args(c) >= 1) {
+    Value x = buildExpr(bessel_expr_call_arg(c, 0), vars);
+    bool isC = isa<ComplexType>(x.getType());
+    Value xr = isC ? x : coerce(builder, loc, x, f64);
+    Type c64 = ComplexType::get(f64);
+    if (bessel_expr_call_num_args(c) == 2) {
+      Value y = coerce(builder, loc, buildExpr(bessel_expr_call_arg(c, 1), vars), f64);
+      if (n == "atan2") return builder.create<math::Atan2Op>(loc, xr, y);
+      if (n == "min" || n == "max") {
+        Value lt = builder.create<arith::CmpFOp>(loc, n == "min" ? arith::CmpFPredicate::OLT : arith::CmpFPredicate::OGT, xr, y);
+        return builder.create<arith::SelectOp>(loc, lt, xr, y);
+      }
+    }
+    if (n == "floor") return builder.create<math::FloorOp>(loc, xr);
+    if (n == "ceil") return builder.create<math::CeilOp>(loc, xr);
+    if (n == "log10") return builder.create<math::Log10Op>(loc, xr);
+    if (n == "sin") return isC ? (Value)builder.create<complex::SinOp>(loc, x) : (Value)builder.create<math::SinOp>(loc, xr);
+    if (n == "cos") return isC ? (Value)builder.create<complex::CosOp>(loc, x) : (Value)builder.create<math::CosOp>(loc, xr);
+    if (n == "tan") return isC ? (Value)builder.create<complex::TanOp>(loc, x) : (Value)builder.create<math::TanOp>(loc, xr);
+    if (n == "tanh") return isC ? (Value)builder.create<complex::TanhOp>(loc, x) : (Value)builder.create<math::TanhOp>(loc, xr);
+    if (n == "atan") return builder.create<math::AtanOp>(loc, xr);
+    if (n == "real") return isC ? (Value)builder.create<complex::ReOp>(loc, f64, x) : xr;
+    if (n == "imag") return isC ? (Value)builder.create<complex::ImOp>(loc, f64, x) : zeroOf(builder, loc, f64);
+    if (n == "arg") return isC ? (Value)builder.create<complex::AngleOp>(loc, f64, x)
+                               : (Value)builder.create<math::Atan2Op>(loc, zeroOf(builder, loc, f64), xr);
+    if (n == "conj") return builder.create<complex::ConjOp>(loc, coerce(builder, loc, x, c64));
+    if (n == "asin" || n == "acos" || n == "sinh" || n == "cosh") { // no MLIR 17 math op: call libm
+      auto fn = module.lookupSymbol<func::FuncOp>(n);
+      if (!fn) {
+        OpBuilder::InsertionGuard guard(builder);
+        builder.setInsertionPointToStart(module.getBody());
+        fn = builder.create<func::FuncOp>(loc, n, builder.getFunctionType({f64}, {f64}));
+        fn.setPrivate();
+      }
+      return builder.create<func::CallOp>(loc, fn, ValueRange{xr}).getResult(0);
+    }
+  }
+
   auto it = funcTable.find(n);
   if (it == funcTable.end())
     llvm::report_fatal_error(llvm::Twine("Call to unknown function: ") + n +
@@ -576,18 +803,32 @@ Value MLIRGen::buildCall(const void *c, llvm::StringMap<Value> &vars) {
     llvm::report_fatal_error(llvm::Twine("Wrong argument count in call to ") + n);
 
   SmallVector<Value> args;
-  for (size_t i = 0; i < nargs; ++i)
-    args.push_back(coerce(builder, loc, buildExpr(bessel_expr_call_arg(c, i), vars), fnTy.getInput(i)));
+  for (size_t i = 0; i < nargs; ++i) {
+    const void *a = bessel_expr_call_arg(c, i);
+    if (isa<MemRefType>(fnTy.getInput(i))) { // array argument: pass the array itself
+      const char *an = bessel_expr_var(a);
+      auto it2 = an ? vars.find(an) : vars.end();
+      if (it2 == vars.end() || !isArray(it2->second))
+        llvm::report_fatal_error(llvm::Twine("an array argument of ") + n + " must be an array");
+      args.push_back(it2->second);
+      continue;
+    }
+    args.push_back(coerce(builder, loc, buildExpr(a, vars), fnTy.getInput(i)));
+  }
   return builder.create<func::CallOp>(loc, f, args).getResult(0);
 }
 
 Value MLIRGen::buildBinary(const void *b, llvm::StringMap<Value> &vars) {
-  auto loc = builder.getUnknownLoc();
   Value lhs = buildExpr(bessel_expr_lhs(b), vars);
   Value rhs = buildExpr(bessel_expr_rhs(b), vars);
   if (isa<FieldType>(lhs.getType()) || isa<FieldType>(rhs.getType()))
     llvm::report_fatal_error("arithmetic on whole fields needs a bessel.pointwise op, which is not generated yet");
-  int op = bessel_expr_binop(b);
+  return arithBinary(bessel_expr_binop(b), lhs, rhs);
+}
+
+// The arithmetic of a binary operator on two scalar values (also used by +=, ...).
+Value MLIRGen::arithBinary(int op, Value lhs, Value rhs) {
+  auto loc = builder.getUnknownLoc();
 
   // Logical and/or (both sides are evaluated; no short-circuiting).
   if (op == OP_AND || op == OP_OR) {
@@ -663,6 +904,13 @@ Value MLIRGen::buildOperatorExpr(const void *e, llvm::StringMap<Value> &vars) {
       return builder.create<KineticOp>(loc, opTy, mass);
     }
     if (n == "potential") return builder.create<PotentialOp>(loc, opTy, buildExpr(bessel_expr_call_arg(e, 0), vars));
+    if (n == "momentum") return builder.create<MomentumOp>(loc, opTy, builder.getI64IntegerAttr((int64_t)bessel_num_axes(fe)));
+    if (n == "position") return builder.create<PositionOp>(loc, opTy, builder.getI64IntegerAttr((int64_t)bessel_num_axes(fe)));
+    if (n == "commutator") {
+      Value a = buildOperatorExpr(bessel_expr_call_arg(e, 0), vars);
+      Value b = buildOperatorExpr(bessel_expr_call_arg(e, 1), vars);
+      return builder.create<CommutatorOp>(loc, a.getType(), a, b);
+    }
     if (n == "sigma_x") return builder.create<SigmaXOp>(loc, opTy);
     if (n == "sigma_y") return builder.create<SigmaYOp>(loc, OperatorType::get(builder.getContext(), ComplexType::get(builder.getF64Type()), 2));
     if (n == "sigma_z") return builder.create<SigmaZOp>(loc, opTy);
@@ -672,6 +920,9 @@ Value MLIRGen::buildOperatorExpr(const void *e, llvm::StringMap<Value> &vars) {
   if (bessel_expr_kind(e) == EXPR_VAR) {
     const char *vn = bessel_expr_var(e);
     StringRef n = vn ? vn : "";
+    // a declared operator, or `operator U = R;` with a k x k global array R
+    if (vars.count(n) && isa<OperatorType>(vars[n].getType())) return vars[n];
+    if (vars.count(n) && globalArrays.count(n)) return matrixOperator(n);
     if (!vars.count(n)) {
       auto opTy = OperatorType::get(builder.getContext(),
                                     fieldElemTy ? fieldElemTy : builder.getF64Type(), fieldArity);
@@ -682,18 +933,57 @@ Value MLIRGen::buildOperatorExpr(const void *e, llvm::StringMap<Value> &vars) {
   }
 
   
+  // -A = (-1) * A
+  if (bessel_expr_kind(e) == EXPR_UNARY && bessel_expr_unop(e) == 0) {
+    Value a = buildOperatorExpr(bessel_expr_operand(e), vars);
+    if (isa<OperatorType>(a.getType()))
+      return builder.create<ScaleLeftOp>(loc, a.getType(),
+                                         builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(-1.0)), a);
+  }
+
   if (bessel_expr_kind(e) == EXPR_BINARY) {
     Value lhs = buildOperatorExpr(bessel_expr_lhs(e), vars);
     Value rhs = buildOperatorExpr(bessel_expr_rhs(e), vars);
-    Type ty = lhs.getType();
+    bool lo = isa<OperatorType>(lhs.getType()), ro = isa<OperatorType>(rhs.getType());
+    if (!lo && !ro) return arithBinary(bessel_expr_binop(e), lhs, rhs); // scalar part, e.g. 0.5 * hbar
+    Type ty = lo ? lhs.getType() : rhs.getType();
     switch (bessel_expr_binop(e)) {
       case OP_ADD: return builder.create<AddOperatorOp>(loc, ty, lhs, rhs);
       case OP_SUB: return builder.create<SubOperatorOp>(loc, ty, lhs, rhs);
-      case OP_MUL: return builder.create<ComposeOp>(loc, ty, lhs, rhs);
+      case OP_MUL: {
+        if (lo && ro) return builder.create<ComposeOp>(loc, ty, lhs, rhs);
+        // c * A and A * c scale A (spec 2.1.12)
+        Value sc = lo ? rhs : lhs;
+        if (!isa<ComplexType>(sc.getType())) sc = coerce(builder, loc, sc, builder.getF64Type());
+        auto ot = cast<OperatorType>(ty);
+        if (isa<ComplexType>(sc.getType()))
+          ty = OperatorType::get(builder.getContext(), sc.getType(), ot.getArity());
+        if (ro) return builder.create<ScaleLeftOp>(loc, ty, sc, rhs);
+        return builder.create<ScaleRightOp>(loc, ty, lhs, sc);
+      }
       default: break;
     }
   }
   return buildExpr(e, vars);
+}
+
+// `operator U = R;` with a k x k global array R of constants -> bessel.matrix
+Value MLIRGen::matrixOperator(StringRef name) {
+  const void *d = globalArrays.lookup(name);
+  int64_t k = bessel_decl_dim(d, 0);
+  if (bessel_decl_rank(d) != 2 || bessel_decl_dim(d, 1) != k)
+    llvm::report_fatal_error(llvm::Twine("operator from '") + name + "': the array must be k x k");
+  SmallVector<double> re(k * k, 0.0), im(k * k, 0.0);
+  const void *init = bessel_assign_rhs(d);
+  for (int64_t r = 0; init && r < (int64_t)bessel_initlist_num(init); ++r)
+    for (int64_t c = 0; c < (int64_t)bessel_initlist_num(bessel_initlist_item(init, r)); ++c)
+      if (!bessel_const_eval(bessel_initlist_item(bessel_initlist_item(init, r), c), &re[r * k + c], &im[r * k + c]))
+        llvm::report_fatal_error(llvm::Twine("operator from '") + name + "': entries must be constants");
+  Type et = fieldElemTy ? fieldElemTy : builder.getF64Type();
+  for (double v : im)
+    if (v != 0.0) et = ComplexType::get(builder.getF64Type());
+  return builder.create<MatrixOp>(builder.getUnknownLoc(), OperatorType::get(builder.getContext(), et, k),
+                                  builder.getDenseF64ArrayAttr(re), builder.getDenseF64ArrayAttr(im));
 }
 
 //===----------------------------------------------------------------------===//
@@ -705,8 +995,24 @@ void MLIRGen::bindGlobals(llvm::StringMap<Value> &vars) {
   for (const GlobalConst &g : globals) {
     if (g.kind == 0)
       vars[g.name] = builder.create<arith::ConstantOp>(loc, builder.getI64IntegerAttr((int64_t)g.value));
+    else if (g.kind == 2)
+      vars[g.name] = builder.create<complex::CreateOp>(loc, ComplexType::get(builder.getF64Type()),
+                         builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(g.value)),
+                         builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(g.im)));
+    else if (g.kind == 3)
+      vars[g.name] = constBool(builder, loc, g.value != 0.0);
     else
       vars[g.name] = builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(g.value));
+  }
+  // Global arrays: a copy in each function, filled from the initializer.
+  for (auto &ga : globalArrays) {
+    Value mem = entryAlloca(arrayType(ga.second));
+    const void *init = bessel_assign_rhs(ga.second);
+    if (init && bessel_expr_kind(init) == EXPR_INITLIST) {
+      SmallVector<int64_t> prefix;
+      storeInitList(mem, init, prefix, vars);
+    }
+    vars[ga.first()] = mem;
   }
 }
 
@@ -774,6 +1080,7 @@ void MLIRGen::emitMain() {
   builder.setInsertionPointToEnd(module.getBody());
   auto mainFn = builder.create<func::FuncOp>(loc, "bessel_main", builder.getFunctionType({}, {}));
   Block *entry = mainFn.addEntryBlock();
+  entryBlock = entry;
   builder.setInsertionPointToStart(entry);
 
   llvm::StringMap<Value> vars;
@@ -989,24 +1296,143 @@ void MLIRGen::emitEquation(const void *p, llvm::StringMap<Value> &vars) {
   vars["E"] = es.getEigenvalue();
 }
 
+// Default Picard settings for the GPE (spec 3.5.6). They are passed to the
+// code generation through the evolve op's stencil dictionary, so a later
+// change of policy only touches these two lines.
+static constexpr double kPicardTolDefault = 1e-10;   // on max_j |u(k+1) - u(k)|
+static constexpr int64_t kPicardMaxIterDefault = 50; // per time step
+
+// V(x) = sum of the potential coefficients, one real value per grid point:
+//   %V = bessel.pointwise(%f1, ...) { coords, coefficient exprs, sum, yield }
+// Coordinates are bessel.coord of the current point; every field a
+// coefficient mentions (e.g. V in V * psi) is an input of the pointwise op.
+Value MLIRGen::buildPotentialField(llvm::ArrayRef<const void *> coeffs,
+                                   Type fieldTy, llvm::StringMap<Value> &vars) {
+  if (coeffs.empty())
+    return Value();
+  Location loc = builder.getUnknownLoc();
+  auto fty = cast<FieldType>(fieldTy);
+  Type f64 = builder.getF64Type();
+
+  SmallVector<std::string> names;
+  for (const void *c : coeffs)
+    collectFields(c, vars, names);
+
+  SmallVector<Value> inputs;
+  SmallVector<Type> argTypes;
+  for (const std::string &nm : names) {
+    Value f = vars[nm];
+    auto ft = cast<FieldType>(f.getType());
+    if (ft.getArity() != 1)
+      llvm::report_fatal_error(llvm::Twine("evolve: the potential uses the "
+                                           "multi-component field '") + nm +
+                               "', which is not supported");
+    if (ft.getShape() != fty.getShape())
+      llvm::report_fatal_error(llvm::Twine("evolve: field '") + nm +
+                               "' in the potential is on a different grid");
+    inputs.push_back(f);
+    argTypes.push_back(ft.getElementType());
+  }
+
+  auto potTy = FieldType::get(builder.getContext(), f64, 1, fty.getShape());
+  auto pw = builder.create<PointwiseOp>(loc, potTy, ValueRange(inputs));
+  {
+    OpBuilder::InsertionGuard guard(builder);
+    Region &region = pw.getBody();
+    SmallVector<Location> locs(argTypes.size(), loc);
+    Block *blk = builder.createBlock(&region, region.end(), argTypes, locs);
+    builder.setInsertionPointToStart(blk);
+
+    llvm::StringMap<Value> bodyVars = vars;
+    for (size_t a = 0; a < bessel_num_axes(fe); ++a) {
+      Value c = builder.create<CoordOp>(loc, f64, builder.getI64IntegerAttr((int64_t)a));
+      if (const char *an = bessel_axis_name(fe, a)) bodyVars[an] = c;
+    }
+    for (size_t i = 0; i < names.size(); ++i)
+      bodyVars[names[i]] = blk->getArgument(i); // scalars: no re-lifting
+
+    Value sum;
+    for (const void *c : coeffs) {
+      Value v = buildExpr(c, bodyVars);
+      if (isa<ComplexType>(v.getType())) // semantic analysis guarantees a real value
+        v = builder.create<complex::ReOp>(loc, f64, v);
+      v = coerce(builder, loc, v, f64);
+      sum = sum ? builder.create<arith::AddFOp>(loc, sum, v).getResult() : v;
+    }
+    builder.create<YieldOp>(loc, ValueRange(sum));
+  }
+  return pw.getResult();
+}
+
+// evolve psi { from a; to b; step s; }  ->
+//   %V    = bessel.pointwise ... (sum of potential coefficients, if any)
+//   %next = bessel.evolve %psi potential(%V : ...) {equation, from, to, step,
+//             stencil = {kinetic, hbar, nsteps [, nonlinear, picard_*]}}
+// The equation itself comes from the classified terms of semantic analysis
+// (spec 6.4), so `H(psi)` with `operator H = kinetic(m) + potential(V)` and
+// the explicit form produce the same op.
 void MLIRGen::emitEvolve(const void *p, llvm::StringMap<Value> &vars) {
   Location loc = builder.getUnknownLoc();
   const char *fname = bessel_phys_name(p);
   if (!fname || !vars.count(fname)) fname = governedField(fe, vars);
   if (!fname) llvm::report_fatal_error("evolve: cannot find the field to evolve");
   Value field = vars[fname];
+  auto fty = cast<FieldType>(field.getType());
 
   // Time span in SI units from semantic analysis.
   double t0 = bessel_time_t0(fe), t1 = bessel_time_t1(fe), dt = bessel_time_dt(fe);
-  const char *eq = bessel_equation_class(fe);
-  DictionaryAttr stencil = builder.getDictionaryAttr({
+  const char *eqc = bessel_equation_class(fe);
+  StringRef eq = eqc ? eqc : "TDSE";
+  bool isGPE = eq == "GPE";
+
+  // Classified equation terms.
+  double kinetic = 0.0, nonlinear = 0.0;
+  int nKinetic = 0, nNonlinear = 0;
+  SmallVector<const void *> potCoeffs;
+  for (size_t i = 0; i < bessel_num_eq_terms(fe); ++i) {
+    switch (bessel_eq_term_kind(fe, i)) {
+      case BESSEL_TERM_KINETIC:
+        kinetic += bessel_eq_term_value(fe, i);
+        ++nKinetic;
+        break;
+      case BESSEL_TERM_POTENTIAL:
+        if (const void *c = bessel_eq_term_coeff(fe, i)) potCoeffs.push_back(c);
+        break;
+      case BESSEL_TERM_NONLINEAR:
+        nonlinear += bessel_eq_term_value(fe, i);
+        ++nNonlinear;
+        break;
+      default:
+        break;
+    }
+  }
+  if (nKinetic == 0 || kinetic == 0.0)
+    llvm::report_fatal_error("evolve: the equation has no (non-zero) kinetic term");
+  if (isGPE && nNonlinear == 0)
+    llvm::report_fatal_error("evolve: a GPE needs a nonlinear term g*abs(psi)^2*psi");
+
+  Value potential = buildPotentialField(potCoeffs, fty, vars);
+
+  long nsteps = bessel_time_nsteps(fe);
+  if (nsteps <= 0) nsteps = std::lround((t1 - t0) / dt);
+
+  SmallVector<NamedAttribute> entries = {
       builder.getNamedAttr("from", builder.getF64FloatAttr(t0)),
-      builder.getNamedAttr("to",   builder.getF64FloatAttr(t1)),
+      builder.getNamedAttr("to", builder.getF64FloatAttr(t1)),
       builder.getNamedAttr("step", builder.getF64FloatAttr(dt)),
-  });
+      builder.getNamedAttr("kinetic", builder.getF64FloatAttr(kinetic)),
+      builder.getNamedAttr("hbar", builder.getF64FloatAttr(bessel_hbar(fe))),
+      builder.getNamedAttr("nsteps", builder.getI64IntegerAttr((int64_t)nsteps)),
+  };
+  if (isGPE) {
+    entries.push_back(builder.getNamedAttr("nonlinear", builder.getF64FloatAttr(nonlinear)));
+    entries.push_back(builder.getNamedAttr("picard_tol", builder.getF64FloatAttr(kPicardTolDefault)));
+    entries.push_back(builder.getNamedAttr("picard_max_iter", builder.getI64IntegerAttr(kPicardMaxIterDefault)));
+  }
+  DictionaryAttr stencil = builder.getDictionaryAttr(entries);
+
   auto evOp = builder.create<EvolveOp>(
-      loc, cast<FieldType>(field.getType()), field,
-      builder.getStringAttr(eq ? eq : "TDSE"),
+      loc, fty, field, potential, builder.getStringAttr(eq),
       builder.getF64FloatAttr(t0), builder.getF64FloatAttr(t1), builder.getF64FloatAttr(dt),
       stencil);
   vars[fname] = evOp.getResult();

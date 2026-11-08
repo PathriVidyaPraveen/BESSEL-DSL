@@ -304,9 +304,19 @@ LogicalResult AffineEmitter::stencilInto(Value src, Value dst, FieldType ty,
       return fail(loc, "this operator has imaginary coefficients and needs a "
                        "complex<f64> field");
 
+  // Axes whose three weights are all zero contribute nothing and are skipped
+  // (a one-axis stencil, e.g. an ADI factor, then costs one loop nest only).
+  // The first axis that is emitted assigns dst, later axes add to it.
+  auto isZeroAxis = [](const AxisWeights &w) {
+    return w.wm == cd(0.0, 0.0) && w.w0 == cd(0.0, 0.0) && w.wp == cd(0.0, 0.0);
+  };
+  bool wroteAny = false;
   for (unsigned a = 0; a < rank; ++a) {
-    bool accumulate = a > 0; // first axis assigns, later axes add
     const AxisWeights &w = weights[a];
+    if (isZeroAxis(w))
+      continue;
+    bool accumulate = wroteAny;
+    wroteAny = true;
 
     // One loop nest over [lo, hi) along axis a (all other axes full range).
     auto emitRegion = [&](int64_t lo, int64_t hi, bool ghostLow, bool ghostHigh) {
@@ -352,6 +362,14 @@ LogicalResult AffineEmitter::stencilInto(Value src, Value dst, FieldType ty,
       emitRegion(0, 1, true, false);               // low face
       emitRegion(shape[a] - 1, shape[a], false, true); // high face
     }
+  }
+  if (!wroteAny) { // every weight is zero: dst = 0
+    SmallVector<int64_t> lb(rank, 0);
+    forEachPoint(b, loc, lb, shape, [&](OpBuilder &nb, Location nl, ArrayRef<Value> ivs) {
+      Elem E(nb, nl, et);
+      for (int64_t c = 0; c < ty.getArity(); ++c)
+        storeAt(nb, nl, E.zero(), dst, ivs, shape, c);
+    });
   }
   return success();
 }
@@ -632,6 +650,38 @@ Value AffineEmitter::applyTree(Value opv, Value src, FieldType ty,
     return dst;
   }
 
+  // user matrix (k x k): (U psi)_c = sum_d U[c][d] psi_d, per grid point
+  if (auto m = llvm::dyn_cast<MatrixOp>(def)) {
+    int64_t k = llvm::cast<OperatorType>(m.getResult().getType()).getArity();
+    if (arity != k)
+      return failV(loc, "a k x k matrix operator needs a field with k components");
+    ArrayRef<double> re = m.getRe(), im = m.getIm();
+    bool isC = llvm::isa<ComplexType>(et);
+    for (double v : im)
+      if (v != 0.0 && !isC)
+        return failV(loc, "a matrix with complex entries needs a complex<f64> field");
+    Value dst = newTemp();
+    forEachPoint(b, loc, zeros, shape,
+                 [&](OpBuilder &nb, Location nl, ArrayRef<Value> ivs) {
+                   Elem E(nb, nl, et);
+                   SmallVector<Value> in;
+                   for (int64_t d = 0; d < k; ++d)
+                     in.push_back(loadAt(nb, nl, src, ivs, shape, -1, 0, false, d));
+                   for (int64_t c = 0; c < k; ++c) {
+                     Value acc;
+                     for (int64_t d = 0; d < k; ++d) {
+                       double r = re[c * k + d], i = im[c * k + d];
+                       if (r == 0.0 && i == 0.0)
+                         continue;
+                       Value t = E.mul(E.cst(r, i), in[d]);
+                       acc = acc ? E.add(acc, t) : t;
+                     }
+                     storeAt(nb, nl, acc ? acc : E.zero(), dst, ivs, shape, c);
+                   }
+                 });
+    return dst;
+  }
+
   // momentum (1D): -i hbar d/dx, central difference
   if (llvm::isa<MomentumOp>(def)) {
     if (rank != 1)
@@ -884,9 +934,46 @@ LogicalResult lowerOutput(OutputOp op, llvm::DenseMap<Value, Value> &fm) {
   return fail(loc, "unsupported observable type");
 }
 
+// The equation-class code generation (EquationCodegen.cpp) runs before this
+// pass and works on memrefs. It connects to the bessel world with
+//   %m = builtin.unrealized_conversion_cast %field : !bessel.field<...> to memref<...>
+//   %f = builtin.unrealized_conversion_cast %m     : memref<...> to !bessel.field<...>
+// Field -> memref: the memref is the field's storage. Memref -> field: the
+// field now lives in that memref.
+bool isFieldBridgeCast(Operation *op) {
+  auto c = llvm::dyn_cast<UnrealizedConversionCastOp>(op);
+  if (!c || c->getNumOperands() != 1 || c->getNumResults() != 1)
+    return false;
+  Type in = c->getOperand(0).getType(), out = c->getResult(0).getType();
+  return (llvm::isa<FieldType>(in) && llvm::isa<MemRefType>(out)) ||
+         (llvm::isa<MemRefType>(in) && llvm::isa<FieldType>(out));
+}
+
+LogicalResult lowerBridgeCast(UnrealizedConversionCastOp c,
+                              llvm::DenseMap<Value, Value> &fm) {
+  Value in = c->getOperand(0), out = c->getResult(0);
+  if (auto ft = llvm::dyn_cast<FieldType>(in.getType())) {
+    Value mem = lookupField(c, in, fm);
+    if (!mem)
+      return failure();
+    if (mem.getType() != out.getType())
+      return fail(c.getLoc(), "field/memref bridge cast has the wrong memref type");
+    out.replaceAllUsesWith(mem);
+    return success();
+  }
+  auto ft = llvm::cast<FieldType>(out.getType());
+  if (in.getType() != fieldToMemRef(ft))
+    return fail(c.getLoc(), "memref/field bridge cast has the wrong memref type");
+  fm[out] = in;
+  return success();
+}
+
 LogicalResult lowerOp(Operation *op, const GridSpec &grid,
                       llvm::DenseMap<Value, Value> &fm, bool stubSolvers) {
   Location loc = op->getLoc();
+
+  if (auto c = llvm::dyn_cast<UnrealizedConversionCastOp>(op))
+    return lowerBridgeCast(c, fm);
 
   if (auto a = llvm::dyn_cast<AllocOp>(op)) {
     OpBuilder b(op);
@@ -983,7 +1070,7 @@ LogicalResult lowerOp(Operation *op, const GridSpec &grid,
   // Operator constructors are consumed when apply/expectation is lowered.
   if (llvm::isa<KineticOp, PotentialOp, SigmaXOp, SigmaYOp, SigmaZOp, CommutatorOp,
                 ComposeOp, AddOperatorOp, SubOperatorOp, ScaleLeftOp, ScaleRightOp,
-                MomentumOp, PositionOp>(op))
+                MomentumOp, PositionOp, MatrixOp>(op))
     return success();
 
   if (auto co = llvm::dyn_cast<CoordOp>(op)) {
@@ -1050,7 +1137,7 @@ struct LowerBesselToAffinePass
     // Program order; ops inside a pointwise body are handled with it.
     SmallVector<Operation *> ops;
     module.walk([&](Operation *op) {
-      if (op->getName().getDialectNamespace() != "bessel")
+      if (op->getName().getDialectNamespace() != "bessel" && !isFieldBridgeCast(op))
         return;
       if (op->getParentOfType<PointwiseOp>())
         return;

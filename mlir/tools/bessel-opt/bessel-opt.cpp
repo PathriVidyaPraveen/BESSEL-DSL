@@ -1,4 +1,5 @@
 #include "Bessel/BesselDialect.h"
+#include "Bessel/EquationCodegen.h"
 #include "Bessel/LowerToAffine.h"
 #include "MLIRGen.h"
 #include "bessel_frontend.h"
@@ -96,6 +97,10 @@ int runEmit(const EmitArgs &args) {
  
   if (args.mode == EmitArgs::Affine) {
     PassManager pm(&context);
+    // Equation-class code generation (TDSE / GPE time loop) comes first; with
+    // --stub-solvers the solver placeholders are kept for a structural test.
+    if (!args.stubSolvers)
+      pm.addPass(bessel::createEquationCodegenPass());
     pm.addPass(bessel::createLowerBesselToAffinePass(args.stubSolvers));
     if (failed(pm.run(*mod))) {
       llvm::errs() << "Lowering to affine failed\n";
@@ -121,6 +126,7 @@ int runEmit(const EmitArgs &args) {
 
 int main(int argc, char **argv) {
   bessel::registerBesselLoweringPasses();
+  bessel::registerEquationCodegenPasses();
  
   EmitArgs args;
   if (parseEmitArgs(argc, argv, args))

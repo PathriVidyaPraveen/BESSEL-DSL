@@ -18,6 +18,7 @@
 #include "sema.h"
 #include "stencil.h"
 
+#include <complex.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,8 +39,9 @@ int yyparse(void);   /* bison parser (gen/bessel_parser.tab.c) */
 
 typedef struct {
     char  *name;
-    int    kind;    /* 0 = int, 1 = real */
+    int    kind;    /* 0 = int, 1 = real, 2 = complex, 3 = bool */
     double value;
+    double im;      /* imaginary part of a complex global */
 } GlobalConst;
 
 /* Opaque handle behind the BesselFrontend typedef in bessel_frontend.h. */
@@ -50,10 +52,14 @@ struct BesselFrontend {
     StencilIR        *ir;
     GlobalConst      *globals;
     size_t            nglobals;
+    const Node      **garrays;   /* global array declarations */
+    size_t            ngarrays;
 };
 
 /* Needed by bessel_expr_annot_scale(), which only receives an expression. */
 static SemaCtx *g_sema = NULL;
+/* Needed by bessel_const_eval() (constant globals). */
+static const BesselFrontend *g_fe = NULL;
 
 /* ------------------------------------------------------------------------ */
 /* Kind numbers shared with MLIRGen.cpp                                      */
@@ -61,15 +67,19 @@ static SemaCtx *g_sema = NULL;
 
 enum { BF_EXPR_INT = 0, BF_EXPR_FLOAT = 1, BF_EXPR_COMPLEX = 2,
        BF_EXPR_VAR = 3, BF_EXPR_CALL = 4, BF_EXPR_BINARY = 5,
-       BF_EXPR_UNARY = 6, BF_EXPR_ANNOT = 7 };
+       BF_EXPR_UNARY = 6, BF_EXPR_ANNOT = 7, BF_EXPR_BOOL = 8,
+       BF_EXPR_INDEX = 9, BF_EXPR_INITLIST = 10 };
 enum { BF_STMT_RETURN = 0, BF_STMT_IF = 1, BF_STMT_FOR = 2,
-       BF_STMT_WHILE = 3, BF_STMT_ASSIGN = 4 };
+       BF_STMT_WHILE = 3, BF_STMT_ASSIGN = 4, BF_STMT_DECL = 5,
+       BF_STMT_BLOCK = 6, BF_STMT_DOWHILE = 7 };
 
 /* ------------------------------------------------------------------------ */
 /* Small safe-access helpers                                                 */
 /* ------------------------------------------------------------------------ */
 
 static const Node *CN(const void *p) { return (const Node *)p; }
+/* sema's evaluators take Node * but do not modify the tree */
+static Node *MN(const Node *n) { return (Node *)(uintptr_t)n; }
 
 /* i-th child, or NULL if the node / child does not exist. */
 static const Node *kid(const Node *n, size_t i) {
@@ -125,40 +135,78 @@ static const Node *root_of(const BesselFrontend *fe) {
 /* Global constants                                                          */
 /* ------------------------------------------------------------------------ */
 
-static int simple_eval(const BesselFrontend *fe, const Node *n, double *out);
+static int simple_eval(const BesselFrontend *fe, const Node *n, double complex *out);
 
-static int global_lookup(const BesselFrontend *fe, const char *name, double *out) {
-    for (size_t i = 0; i < fe->nglobals; i++)
-        if (!strcmp(fe->globals[i].name, name)) { *out = fe->globals[i].value; return 1; }
+static int global_lookup(const BesselFrontend *fe, const char *name, double complex *out) {
+    if (!strcmp(name, "i")) { *out = I; return 1; }           /* imaginary unit */
+    for (size_t i = 0; fe && i < fe->nglobals; i++)
+        if (!strcmp(fe->globals[i].name, name)) {
+            *out = fe->globals[i].value + I * fe->globals[i].im;
+            return 1;
+        }
     return 0;
 }
 
-/* Literal / arithmetic evaluator over earlier globals. Silent on failure. */
-static int simple_eval(const BesselFrontend *fe, const Node *n, double *out) {
+static int is_int_expr(const Node *n) {
+    if (!n) return 0;
+    if (n->kind == K_INT_LIT) return 1;
+    Type *t = g_sema ? sema_get_type(g_sema, n) : NULL;
+    return t && t->kind == TY_VALUE && t->scalar == SC_INT;
+}
+
+/* Literal / arithmetic evaluator over earlier globals (complex-valued, so
+ * `1 + 2 * i` is a constant). Silent on failure. */
+static int simple_eval(const BesselFrontend *fe, const Node *n, double complex *out) {
     if (!n) return 0;
     switch (n->kind) {
     case K_INT_LIT:
     case K_REAL_LIT:
         *out = num_of(n);
         return 1;
+    case K_BOOL_LIT:
+        *out = n->ival ? 1.0 : 0.0;
+        return 1;
     case K_IDENT:
         return n->sval ? global_lookup(fe, n->sval, out) : 0;
+    case K_CONST: {
+        double v = 0.0;
+        Dim dim;
+        if (!n->sval || !sema_const_info(n->sval, &v, &dim)) return 0;
+        *out = v;
+        return 1;
+    }
+    case K_ANNOT: {
+        double scale = 1.0;
+        Dim dim;
+        if (!simple_eval(fe, kid(n, 0), out)) return 0;
+        if (g_sema && kid(n, 1) && sema_eval_unit(g_sema, kid(n, 1), &scale, &dim)) *out *= scale;
+        return 1;
+    }
     case K_UNOP: {
-        double a;
+        double complex a;
         if (!n->sval || !simple_eval(fe, kid(n, 0), &a)) return 0;
         if (!strcmp(n->sval, "-")) { *out = -a; return 1; }
         if (!strcmp(n->sval, "+")) { *out = a;  return 1; }
         return 0;
     }
     case K_BINOP: {
-        double a, b;
+        double complex a, b;
         if (!n->sval || !simple_eval(fe, kid(n, 0), &a) || !simple_eval(fe, kid(n, 1), &b))
             return 0;
         if (!strcmp(n->sval, "+")) { *out = a + b; return 1; }
         if (!strcmp(n->sval, "-")) { *out = a - b; return 1; }
         if (!strcmp(n->sval, "*")) { *out = a * b; return 1; }
-        if (!strcmp(n->sval, "/")) { *out = a / b; return 1; }
-        if (!strcmp(n->sval, "^") || !strcmp(n->sval, "**")) { *out = pow(a, b); return 1; }
+        if (!strcmp(n->sval, "/")) {
+            if (is_int_expr(kid(n, 0)) && is_int_expr(kid(n, 1)) && creal(b) != 0.0)
+                *out = (double)((long long)creal(a) / (long long)creal(b)); /* int / int */
+            else
+                *out = a / b;
+            return 1;
+        }
+        if (!strcmp(n->sval, "^") || !strcmp(n->sval, "**")) {
+            *out = (cimag(a) == 0.0 && cimag(b) == 0.0) ? pow(creal(a), creal(b)) : cpow(a, b);
+            return 1;
+        }
         return 0;
     }
     default:
@@ -166,24 +214,36 @@ static int simple_eval(const BesselFrontend *fe, const Node *n, double *out) {
     }
 }
 
-/* Collect top-level `real x = <const>;` / `int n = <const>;` declarations. */
+/* Collect top-level scalar declarations with a constant initializer
+ * (`real x = <const>;`, `complex c = 1 + 2 * i;`, ...) and global arrays. */
 static void collect_globals(BesselFrontend *fe) {
     const Node *root = root_of(fe);
-    size_t cap = 0;
+    size_t cap = 0, acap = 0;
     for (size_t i = 0; i < nkids(root); i++) {
         const Node *d = kid(root, i);
         if (!d || d->kind != K_VAR_DECL || !d->sval) continue;
+        if (nkids(kid(d, 1)) > 0) {                       /* array */
+            if (fe->ngarrays == acap) {
+                acap = acap ? acap * 2 : 4;
+                const Node **a = (const Node **)realloc((void *)fe->garrays, acap * sizeof *a);
+                if (!a) return;
+                fe->garrays = a;
+            }
+            fe->garrays[fe->ngarrays++] = d;
+            continue;
+        }
         const Node *init = present(kid(d, 2));
         if (!init) continue;
-        if (nkids(kid(d, 1)) > 0) continue;               /* array */
         int tk = type_kind(kid(d, 0));
-        if (tk == 2 || tk == 3) continue;                 /* only int / real */
 
+        double complex z = 0.0;
         double v = 0.0;
-        int ok = simple_eval(fe, init, &v);
-        if (!ok && fe->sema) {                            /* units, named constants, ... */
+        int ok = simple_eval(fe, init, &z);
+        v = creal(z);
+        if (!ok && fe->sema) {                            /* built-in functions, ... */
             Dim dim;
-            ok = sema_const_real(fe->sema, (Node *)init, &v, &dim);
+            ok = sema_const_real(fe->sema, MN(init), &v, &dim);
+            z = v;
         }
         if (!ok) {
             fprintf(stderr,
@@ -201,6 +261,7 @@ static void collect_globals(BesselFrontend *fe) {
         fe->globals[fe->nglobals].name  = strdup(d->sval);
         fe->globals[fe->nglobals].kind  = tk;
         fe->globals[fe->nglobals].value = v;
+        fe->globals[fe->nglobals].im    = tk == 2 ? cimag(z) : 0.0;
         fe->nglobals++;
     }
 }
@@ -215,6 +276,13 @@ int bessel_global_kind(const BesselFrontend *fe, size_t i) {
 double bessel_global_value(const BesselFrontend *fe, size_t i) {
     return (fe && i < fe->nglobals) ? fe->globals[i].value : 0.0;
 }
+double bessel_global_value_im(const BesselFrontend *fe, size_t i) {
+    return (fe && i < fe->nglobals) ? fe->globals[i].im : 0.0;
+}
+size_t bessel_num_global_arrays(const BesselFrontend *fe) { return fe ? fe->ngarrays : 0; }
+const void *bessel_global_array_at(const BesselFrontend *fe, size_t i) {
+    return (fe && i < fe->ngarrays) ? (const void *)fe->garrays[i] : NULL;
+}
 
 /* ------------------------------------------------------------------------ */
 /* Open / print / close                                                      */
@@ -224,12 +292,14 @@ static void fe_destroy(BesselFrontend *fe) {
     if (fe) {
         for (size_t i = 0; i < fe->nglobals; i++) free(fe->globals[i].name);
         free(fe->globals);
+        free((void *)fe->garrays);
         if (fe->ir) stencil_ir_free(fe->ir);      /* before sema: it points into it */
         if (fe->sema) sema_destroy(fe->sema);
     }
     node_free(ast_root);
     ast_root = NULL;
     g_sema = NULL;
+    g_fe = NULL;
     free(fe);
 }
 
@@ -286,6 +356,7 @@ BesselFrontend *bessel_frontend_open(const char *path, int *status) {
     fe->prog = sema_program(fe->sema);
     if (fe->prog) fe->ir = stencil_ir_build(fe->sema, fe->prog);
 
+    g_fe = fe;
     collect_globals(fe);
     return fe;
 }
@@ -421,6 +492,30 @@ int bessel_has_time(const BesselFrontend *fe)  { return (fe && fe->ir) ? fe->ir-
 double bessel_time_t0(const BesselFrontend *fe) { return (fe && fe->ir) ? fe->ir->t0 : 0.0; }
 double bessel_time_t1(const BesselFrontend *fe) { return (fe && fe->ir) ? fe->ir->t1 : 0.0; }
 double bessel_time_dt(const BesselFrontend *fe) { return (fe && fe->ir) ? fe->ir->dt : 0.0; }
+long bessel_time_nsteps(const BesselFrontend *fe) { return (fe && fe->prog) ? fe->prog->nsteps : 0; }
+
+/* Equation terms (sema record, spec 6.4) */
+static const SemTerm *term_at(const BesselFrontend *fe, size_t i) {
+    if (!fe || !fe->prog || !fe->prog->terms || i >= (size_t)fe->prog->n_terms) return NULL;
+    return &fe->prog->terms[i];
+}
+size_t bessel_num_eq_terms(const BesselFrontend *fe) {
+    return (fe && fe->prog && fe->prog->n_terms > 0) ? (size_t)fe->prog->n_terms : 0;
+}
+int bessel_eq_term_kind(const BesselFrontend *fe, size_t i) {
+    const SemTerm *t = term_at(fe, i);
+    if (!t) return -1;
+    return t->kind == SEM_TERM_KINETIC ? BESSEL_TERM_KINETIC
+         : t->kind == SEM_TERM_POTENTIAL ? BESSEL_TERM_POTENTIAL : BESSEL_TERM_NONLINEAR;
+}
+double bessel_eq_term_value(const BesselFrontend *fe, size_t i) {
+    const SemTerm *t = term_at(fe, i);
+    return t ? t->value : 0.0;
+}
+const void *bessel_eq_term_coeff(const BesselFrontend *fe, size_t i) {
+    const SemTerm *t = term_at(fe, i);
+    return t ? (const void *)t->coeff : NULL;
+}
 
 /* ------------------------------------------------------------------------ */
 /* Functions                                                                 */
@@ -436,6 +531,17 @@ const char *bessel_function_param_name(const void *fn, size_t i) {
 }
 int bessel_function_param_kind(const void *fn, size_t i) {
     return type_kind(kid(kid(kid(CN(fn), 1), i), 0));
+}
+static int64_t dim_value(const Node *e) {
+    double re = 0.0, im = 0.0;
+    return bessel_const_eval(e, &re, &im) ? (int64_t)llround(re) : 0;
+}
+/* Param: kids = Type, DimList */
+int bessel_function_param_rank(const void *fn, size_t i) {
+    return (int)nkids(kid(kid(kid(CN(fn), 1), i), 1));
+}
+int64_t bessel_function_param_dim(const void *fn, size_t i, size_t k) {
+    return dim_value(kid(kid(kid(kid(CN(fn), 1), i), 1), k));
 }
 const void *bessel_function_body(const void *fn) { return kid(CN(fn), 2); }
 
@@ -454,8 +560,10 @@ int bessel_stmt_kind(const void *stmt) {
     case K_IF:       return BF_STMT_IF;
     case K_FOR:      return BF_STMT_FOR;
     case K_WHILE:    return BF_STMT_WHILE;
-    case K_ASSIGN:
-    case K_VAR_DECL: return BF_STMT_ASSIGN;
+    case K_DO_WHILE: return BF_STMT_DOWHILE;
+    case K_ASSIGN:   return BF_STMT_ASSIGN;
+    case K_VAR_DECL: return BF_STMT_DECL;
+    case K_BLOCK:    return BF_STMT_BLOCK;
     default:
         warn_unmapped(n, "statement");
         return -1; /* MLIRGen skips unknown statements */
@@ -470,16 +578,73 @@ const void *bessel_if_then(const void *s) { return kid(CN(s), 1); }
 int bessel_if_has_else(const void *s) { return present(kid(CN(s), 2)) != NULL; }
 const void *bessel_if_else(const void *s) { return present(kid(CN(s), 2)); }
 
-/* NOTE: ast_stmt.h builds For as (init, cond, update, body); these accessors
- * still assume (lower, upper, step, body). Not needed by example 9.3. */
-const void *bessel_for_lower(const void *s) { return kid(CN(s), 0); }
-const void *bessel_for_upper(const void *s) { return kid(CN(s), 1); }
-const void *bessel_for_step(const void *s)  { return present(kid(CN(s), 2)); }
-const void *bessel_for_body(const void *s)  { return kid(CN(s), 3); }
-const char *bessel_for_ivar(const void *s) { const Node *n = CN(s); return n ? n->sval : NULL; }
+/* For: kids = init, cond, update, body (see ast_stmt.h) */
+const void *bessel_for_init(const void *s)   { return present(kid(CN(s), 0)); }
+const void *bessel_for_cond(const void *s)   { return present(kid(CN(s), 1)); }
+const void *bessel_for_update(const void *s) { return present(kid(CN(s), 2)); }
+const void *bessel_for_body(const void *s)   { return kid(CN(s), 3); }
 
-const void *bessel_while_cond(const void *s) { return kid(CN(s), 0); }
-const void *bessel_while_body(const void *s) { return kid(CN(s), 1); }
+/* name of the variable an lvalue (Ident or Index chain) writes */
+static const char *lvalue_name(const Node *lv) {
+    while (lv && lv->kind == K_INDEX) lv = kid(lv, 0);
+    return (lv && lv->kind == K_IDENT) ? lv->sval : NULL;
+}
+/* does statement tree s assign the variable name? */
+static int assigns_name(const Node *s, const char *name) {
+    if (!s) return 0;
+    if (s->kind == K_ASSIGN) {
+        const char *w = lvalue_name(kid(s, 0));
+        if (w && !strcmp(w, name)) return 1;
+    }
+    for (size_t i = 0; i < nkids(s); i++)
+        if (assigns_name(kid(s, i), name)) return 1;
+    return 0;
+}
+/* does expression e read a variable that body assigns? */
+static int reads_assigned(const Node *e, const Node *body) {
+    if (!e) return 0;
+    if (e->kind == K_IDENT) return e->sval && assigns_name(body, e->sval);
+    for (size_t i = 0; i < nkids(e); i++)
+        if (reads_assigned(kid(e, i), body)) return 1;
+    return 0;
+}
+static int is_name(const Node *n, const char *name) {
+    return n && n->kind == K_IDENT && n->sval && !strcmp(n->sval, name);
+}
+int bessel_for_counted(const void *stmt, const char **ivar, const void **lower,
+                       const void **upper, int *inclusive, int64_t *step) {
+    const Node *s = CN(stmt);
+    const Node *init = present(kid(s, 0)), *cond = present(kid(s, 1));
+    const Node *upd = present(kid(s, 2)), *body = kid(s, 3);
+    if (!init || init->kind != K_VAR_DECL || !init->sval || type_kind(kid(init, 0)) != 0 ||
+        nkids(kid(init, 1)) != 0 || !present(kid(init, 2)))
+        return 0;                                          /* int k = a */
+    const char *k = init->sval;
+    if (!cond || cond->kind != K_BINOP || !cond->sval || !is_name(kid(cond, 0), k)) return 0;
+    int incl;
+    if (!strcmp(cond->sval, "<")) incl = 0;                /* k < b */
+    else if (!strcmp(cond->sval, "<=")) incl = 1;          /* k <= b */
+    else return 0;
+    if (!upd || upd->kind != K_ASSIGN || !upd->sval || !is_name(kid(upd, 0), k)) return 0;
+    const Node *c = NULL, *r = kid(upd, 1);
+    if (!strcmp(upd->sval, "+=")) c = r;                   /* k += c */
+    else if (!strcmp(upd->sval, "=") && r && r->kind == K_BINOP && r->sval &&
+             !strcmp(r->sval, "+"))                        /* k = k + c */
+        c = is_name(kid(r, 0), k) ? kid(r, 1) : is_name(kid(r, 1), k) ? kid(r, 0) : NULL;
+    if (!c || c->kind != K_INT_LIT || c->ival <= 0) return 0;
+    if (assigns_name(body, k) || reads_assigned(kid(cond, 1), body)) return 0;
+    *ivar = k; *lower = present(kid(init, 2)); *upper = kid(cond, 1);
+    *inclusive = incl; *step = c->ival;
+    return 1;
+}
+
+/* While: kids = cond, body.  DoWhile: kids = body, cond. */
+const void *bessel_while_cond(const void *s) {
+    return CN(s)->kind == K_DO_WHILE ? kid(CN(s), 1) : kid(CN(s), 0);
+}
+const void *bessel_while_body(const void *s) {
+    return CN(s)->kind == K_DO_WHILE ? kid(CN(s), 0) : kid(CN(s), 1);
+}
 
 const char *bessel_assign_name(const void *s) {
     const Node *n = CN(s);
@@ -493,6 +658,11 @@ const void *bessel_assign_rhs(const void *s) {
     if (n->kind == K_VAR_DECL) return present(kid(n, 2));  /* kids = Type, Dims, init */
     return kid(n, 1);
 }
+const void *bessel_assign_lvalue(const void *s) { return kid(CN(s), 0); }
+const char *bessel_assign_op(const void *s) { return CN(s)->sval ? CN(s)->sval : "="; }
+int bessel_decl_kind(const void *d) { return type_kind(kid(CN(d), 0)); }
+int bessel_decl_rank(const void *d) { return (int)nkids(kid(CN(d), 1)); }
+int64_t bessel_decl_dim(const void *d, size_t k) { return dim_value(kid(kid(CN(d), 1), k)); }
 
 /* ------------------------------------------------------------------------ */
 /* Expressions                                                               */
@@ -510,6 +680,9 @@ int bessel_expr_kind(const void *e) {
     case K_BINOP:    return BF_EXPR_BINARY;
     case K_UNOP:     return BF_EXPR_UNARY;
     case K_ANNOT:    return BF_EXPR_ANNOT;
+    case K_BOOL_LIT: return BF_EXPR_BOOL;
+    case K_INDEX:    return BF_EXPR_INDEX;
+    case K_INIT_LIST: return BF_EXPR_INITLIST;
     default:
         warn_unmapped(n, "expression");
         return -1;
@@ -583,6 +756,21 @@ int bessel_expr_unop(const void *e) {
     return 3;
 }
 const void *bessel_expr_operand(const void *e) { return kid(CN(e), 0); }
+int bessel_expr_bool(const void *e) { return CN(e) && CN(e)->ival ? 1 : 0; }
+const void *bessel_expr_index_base(const void *e) { return kid(CN(e), 0); }
+const void *bessel_expr_index_idx(const void *e) { return kid(CN(e), 1); }
+size_t bessel_initlist_num(const void *e) { return nkids(CN(e)); }
+const void *bessel_initlist_item(const void *e, size_t i) { return kid(CN(e), i); }
+
+int bessel_const_eval(const void *e, double *re, double *im) {
+    double complex z = 0.0;
+    double v = 0.0;
+    Dim dim;
+    *re = 0.0; *im = 0.0;
+    if (simple_eval(g_fe, CN(e), &z)) { *re = creal(z); *im = cimag(z); return 1; }
+    if (g_sema && sema_const_real(g_sema, MN(CN(e)), &v, &dim)) { *re = v; return 1; }
+    return 0;
+}
 
 /* Annot: kids = expr, Unit. */
 const void *bessel_expr_annot_inner(const void *e) { return kid(CN(e), 0); }

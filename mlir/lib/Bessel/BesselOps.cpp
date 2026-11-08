@@ -353,6 +353,21 @@ LogicalResult MomentumOp::verify() {
 }
 
 
+//user-defined matrix operator
+LogicalResult MatrixOp::verify() {
+  auto result = llvm::cast<OperatorType>(getResult().getType());
+  int64_t k = result.getArity();
+  if ((int64_t)getRe().size() != k * k || (int64_t)getIm().size() != k * k)
+    return emitOpError() << "a " << k << " x " << k << " matrix operator needs "
+                         << k * k << " real and " << k * k << " imaginary entries";
+  bool complexEntries = false;
+  for (double v : getIm())
+    complexEntries |= v != 0.0;
+  if (complexEntries && !llvm::isa<ComplexType>(result.getElementType()))
+    return emitOpError("a matrix with complex entries needs a complex<f64> operator type");
+  return success();
+}
+
 //position operator
 LogicalResult PositionOp::verify() {
   if (getRank() != 1)
@@ -433,6 +448,24 @@ LogicalResult EvolveOp::verify() {
 
   if (getField().getType() != getResult().getType())
     return emitOpError("input and result field types must match");
+
+  // The evolved field is a wavefunction: i*hbar*ddt(psi) rotates it in the
+  // complex plane, so it must be complex.
+  auto field = llvm::cast<FieldType>(getField().getType());
+  auto ce = llvm::dyn_cast<ComplexType>(field.getElementType());
+  if (!ce || !ce.getElementType().isF64())
+    return emitOpError("the evolved field must have element type complex<f64>");
+
+  // Optional potential: one real value per grid point, on the same grid.
+  if (Value pot = getPotential()) {
+    auto pt = llvm::cast<FieldType>(pot.getType());
+    if (!pt.getElementType().isF64() || pt.getArity() != 1)
+      return emitOpError("the potential must be a real field with one component "
+                         "(!bessel.field<f64, 1, [...]>)");
+    if (pt.getShape() != field.getShape())
+      return emitOpError("the potential must have the same grid shape as the "
+                         "evolved field");
+  }
 
   return success();
 }
