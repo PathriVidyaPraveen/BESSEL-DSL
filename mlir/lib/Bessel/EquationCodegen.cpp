@@ -51,6 +51,7 @@
 #include "mlir/IR/AffineMap.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/PassRegistry.h"
+#include "mlir/IR/Matchers.h"
 
 #include <cmath>
 #include <complex>
@@ -952,13 +953,224 @@ LogicalResult generateTimeEvolution(EvolveOp op, const GridSpec &grid) {
   return gen.run();
 }
 
-// TISE (spec 3.5.7, 5.2.2) - Person 6: assemble the sparse Hamiltonian from
-// the same stencil weights, call the eigensolver for the lowest eigenpair,
-// normalize it and replace the op's results. Until then the op is left in
-// place: --lower-bessel-to-affine accepts it only with stub-solvers=true.
+namespace {
+
+struct TiseParts {
+  double kinetic = 0.0;                             // c
+  SmallVector<std::pair<Value, double>, 2> pots;    // (V field, factor)
+};
+
+bool realConstant(Value v, double &out) {
+  Attribute a;
+  if (!matchPattern(v, m_Constant(&a)))
+    return false;
+  if (auto f = llvm::dyn_cast<FloatAttr>(a)) {
+    out = f.getValueAsDouble();
+    return true;
+  }
+  if (auto i = llvm::dyn_cast<IntegerAttr>(a)) {
+    out = (double)i.getInt();
+    return true;
+  }
+  return false;
+}
+
+// Walk the operator tree. factor is the product of the constant factors
+// (and minus signs) above this node.
+LogicalResult collectTise(Operation *where, Value opv, double factor, double hbar,
+                          TiseParts &out) {
+  Operation *def = opv.getDefiningOp();
+  if (!def)
+    return fail(where, "TISE: the Hamiltonian must be built from bessel operator ops");
+
+  if (auto k = llvm::dyn_cast<KineticOp>(def)) {
+    double m = 0.0;
+    if (!realConstant(k.getMass(), m) || !(m > 0.0))
+      return fail(where, "TISE: kinetic mass must be a positive compile-time constant");
+    out.kinetic += factor * (-(hbar * hbar) / (2.0 * m));
+    return success();
+  }
+  if (auto p = llvm::dyn_cast<PotentialOp>(def)) {
+    out.pots.push_back({p.getPotential(), factor});
+    return success();
+  }
+  if (auto a = llvm::dyn_cast<AddOperatorOp>(def)) {
+    if (failed(collectTise(where, a.getA(), factor, hbar, out)))
+      return failure();
+    return collectTise(where, a.getB(), factor, hbar, out);
+  }
+  if (auto s = llvm::dyn_cast<SubOperatorOp>(def)) {
+    if (failed(collectTise(where, s.getA(), factor, hbar, out)))
+      return failure();
+    return collectTise(where, s.getB(), -factor, hbar, out);
+  }
+  if (auto sl = llvm::dyn_cast<ScaleLeftOp>(def)) {
+    double s = 0.0;
+    if (!realConstant(sl.getScalar(), s))
+      return fail(where, "TISE: an operator may only be scaled by a real constant");
+    return collectTise(where, sl.getOp(), factor * s, hbar, out);
+  }
+  if (auto sr = llvm::dyn_cast<ScaleRightOp>(def)) {
+    double s = 0.0;
+    if (!realConstant(sr.getScalar(), s))
+      return fail(where, "TISE: an operator may only be scaled by a real constant");
+    return collectTise(where, sr.getOp(), factor * s, hbar, out);
+  }
+  return fail(where, "TISE: the Hamiltonian may only contain kinetic, potential, "
+                     "+, - and real constant factors (found " +
+                         def->getName().getStringRef() + ")");
+}
+
+func::FuncOp getOrInsertRuntimeFunc(ModuleOp module, StringRef name, FunctionType type) {
+  if (auto f = module.lookupSymbol<func::FuncOp>(name))
+    return f;
+  OpBuilder b(module.getContext());
+  b.setInsertionPointToStart(module.getBody());
+  auto f = b.create<func::FuncOp>(module.getLoc(), name, type);
+  f.setPrivate();
+  return f;
+}
+
+} // namespace
+
 LogicalResult generateEigensolve(EigensolveOp op, const GridSpec &grid) {
-  (void)op;
-  (void)grid;
+  Location loc = op.getLoc();
+  auto fty = llvm::cast<FieldType>(op.getField().getType());
+  Type elem = fty.getElementType();
+  bool isComplex = llvm::isa<ComplexType>(elem);
+  SmallVector<int64_t, 3> shape(fty.getShape().begin(), fty.getShape().end());
+  unsigned rank = shape.size();
+
+  // ---- checks ----
+  if (op.getEquation() != "TISE")
+    return fail(op, "bessel.eigensolve: equation must be TISE");
+  if (fty.getArity() != 1)
+    return fail(op, "TISE: the field must have one component (spinor TISE is "
+                    "not supported)");
+  if (rank < 1 || rank > 3)
+    return fail(op, "TISE: the field needs 1 to 3 axes");
+  if (!op.getEigenvalue().getType().isF64())
+    return fail(op, "TISE: the eigenvalue must be f64");
+  if (grid.step.size() != rank)
+    return fail(op, "TISE: module attribute bessel.step needs one entry per axis");
+  for (unsigned a = 0; a < rank; ++a) {
+    if (shape[a] < 3)
+      return fail(op, "TISE: every axis needs at least 3 grid points");
+    if (!(grid.step[a] > 0.0) || !std::isfinite(grid.step[a]))
+      return fail(op, "TISE: grid spacing must be positive and finite");
+  }
+
+  int64_t bndKind = 0; // same numbers as bessel_frontend.h: 1 periodic, 2 dirichlet
+  switch (grid.boundary.kind) {
+  case BoundarySpec::Periodic:
+    bndKind = 1;
+    break;
+  case BoundarySpec::Dirichlet:
+    if (grid.boundary.value != 0.0)
+      return fail(op, "TISE: a dirichlet boundary must have value 0");
+    bndKind = 2;
+    break;
+  case BoundarySpec::Absorbing:
+    return fail(op, "TISE: an absorbing boundary makes H non-Hermitian and is "
+                    "not allowed");
+  case BoundarySpec::None:
+    return fail(op, "TISE: the field has no boundary condition (expected "
+                    "bessel.periodic or bessel.dirichlet)");
+  }
+
+  double hbar = 0.0;
+  if (auto h = op.getStencil().getAs<FloatAttr>("hbar"))
+    hbar = h.getValueAsDouble();
+  else if (grid.hbar)
+    hbar = *grid.hbar;
+  else
+    return fail(op, "TISE: hbar is unknown (give stencil.hbar or the module "
+                    "attribute bessel.hbar)");
+
+  TiseParts parts;
+  if (failed(collectTise(op, op.getOp(), 1.0, hbar, parts)))
+    return failure();
+  if (!(parts.kinetic < 0.0))
+    return fail(op, "TISE: the kinetic coefficient must be negative "
+                    "(H = -hbar^2/2m laplacian + V); otherwise H has no lowest "
+                    "eigenvalue");
+  for (auto &pv : parts.pots) {
+    auto pty = llvm::cast<FieldType>(pv.first.getType());
+    if (!pty.getElementType().isF64() || pty.getArity() != 1 ||
+        pty.getShape() != fty.getShape())
+      return fail(op, "TISE: a potential must be a real one-component field on "
+                      "the same grid as the eigenstate");
+  }
+
+  // ---- code ----
+  OpBuilder b(op);
+  Arith A(b, loc);
+  MLIRContext *ctx = b.getContext();
+  Type f64 = b.getF64Type();
+  SmallVector<int64_t> lb(rank, 0);
+  SmallVector<AffineExpr, 3> idx = pointIdx(ctx, rank);
+
+  // V = sum of factor * potential field (zero if there is no potential)
+  Value V = b.create<memref::AllocOp>(loc, gridMemRef(shape, 1, f64)).getResult();
+  forBox(b, loc, lb, shape, [&](OpBuilder &nb, Location nl, ArrayRef<Value> ivs) {
+    Arith NA(nb, nl);
+    st(nb, nl, NA.r(0.0), V, idx, 0, ivs);
+  });
+  for (auto &pv : parts.pots) {
+    auto pty = llvm::cast<FieldType>(pv.first.getType());
+    Value pm = b.create<UnrealizedConversionCastOp>(loc, TypeRange{fieldToMemRef(pty)},
+                                                    ValueRange{pv.first})
+                   .getResult(0);
+    double f = pv.second;
+    forBox(b, loc, lb, shape, [&](OpBuilder &nb, Location nl, ArrayRef<Value> ivs) {
+      Arith NA(nb, nl);
+      Value term = NA.fmul(NA.r(f), ld(nb, nl, pm, idx, 0, ivs));
+      st(nb, nl, NA.fadd(ld(nb, nl, V, idx, 0, ivs), term), V, idx, 0, ivs);
+    });
+  }
+
+  // S = the eigenstate (filled by the runtime, including the boundary points)
+  MemRefType sty = fieldToMemRef(fty);
+  Value S = b.create<memref::AllocOp>(loc, sty).getResult();
+
+  // grid steps, axis a at index a (declared order)
+  Value H = b.create<memref::AllocaOp>(loc, MemRefType::get({(int64_t)rank}, f64))
+                .getResult();
+  for (unsigned a = 0; a < rank; ++a) {
+    Value i = b.create<arith::ConstantIndexOp>(loc, a).getResult();
+    b.create<memref::StoreOp>(loc, A.r(grid.step[a]), H, ValueRange{i});
+  }
+
+  // unranked memref ABI, like the other runtime calls
+  Type uF64 = UnrankedMemRefType::get(f64, Attribute{});
+  Type uElem = UnrankedMemRefType::get(elem, Attribute{});
+  Value uV = b.create<memref::CastOp>(loc, uF64, V).getResult();
+  Value uS = b.create<memref::CastOp>(loc, uElem, S).getResult();
+  Value uH = b.create<memref::CastOp>(loc, uF64, H).getResult();
+
+  Type i64 = b.getI64Type();
+  SmallVector<Type> ins = {uF64, uElem, uF64, f64, i64, i64};
+  FunctionType fnTy = b.getFunctionType(ins, TypeRange{f64});
+  ModuleOp module = op->getParentOfType<ModuleOp>();
+  func::FuncOp fn = getOrInsertRuntimeFunc(module, "bessel_tise_lowest_mr", fnTy);
+  if (fn.getFunctionType() != fnTy)
+    return fail(op, "TISE: @bessel_tise_lowest_mr is already declared with another "
+                    "type (only one TISE per program is supported)");
+
+  Value cKin = A.r(parts.kinetic);
+  Value cBnd = b.create<arith::ConstantOp>(loc, b.getI64IntegerAttr(bndKind)).getResult();
+  Value cCpx =
+      b.create<arith::ConstantOp>(loc, b.getI64IntegerAttr(isComplex ? 1 : 0)).getResult();
+  Value e0 = b.create<func::CallOp>(loc, fn, ValueRange{uV, uS, uH, cKin, cBnd, cCpx})
+                 .getResult(0);
+  b.create<memref::DeallocOp>(loc, V);
+
+  // bridge S back to a field and replace the op
+  Value state =
+      b.create<UnrealizedConversionCastOp>(loc, TypeRange{fty}, ValueRange{S}).getResult(0);
+  op.getEigenstate().replaceAllUsesWith(state);
+  op.getEigenvalue().replaceAllUsesWith(e0);
+  op.erase();
   return success();
 }
 

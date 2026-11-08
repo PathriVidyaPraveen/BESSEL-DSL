@@ -313,10 +313,16 @@ static void expand_op(SemaCtx *ctx, Node *def, const char *field, double coef,
         Symbol *hs = sema_lookup(ctx, "hbar");
         double hb, m; Dim d;
         if (!hs || !hs->decl || hs->decl->nkids < 3 || !sema_const_real(ctx, hs->decl->kids[2], &hb, &d)) {
-            if (report) sema_error(ctx, prim, "kinetic() needs a constant 'hbar'"); return;
+            if (report) {
+                sema_error(ctx, prim, "kinetic() needs a constant 'hbar'"); 
+                return;
+            }
         }
         if (!marg || !sema_const_real(ctx, marg, &m, &d) || m == 0.0) {
-            if (report) sema_error(ctx, prim, "kinetic() mass must be a nonzero constant"); return;
+            if (report) {
+                sema_error(ctx, prim, "kinetic() mass must be a nonzero constant"); 
+                return;
+            }
         }
         double kval = c2 * (-(hb * hb) / (2.0 * m));
         Node *cnode = nd_real(K_REAL_LIT, "RealLit", prim->line, prim->column, kval);

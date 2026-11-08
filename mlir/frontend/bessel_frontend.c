@@ -35,6 +35,7 @@
 const char *g_filename = "<input>";
 
 extern FILE *yyin;   /* flex scanner (gen/lex.yy.c) */
+extern int error_count; /* lexer + parser error counter (bessel_lexer.l) */
 int yyparse(void);   /* bison parser (gen/bessel_parser.tab.c) */
 
 typedef struct {
@@ -298,6 +299,7 @@ static void fe_destroy(BesselFrontend *fe) {
     }
     node_free(ast_root);
     ast_root = NULL;
+    error_count = 0; 
     g_sema = NULL;
     g_fe = NULL;
     free(fe);
@@ -320,12 +322,13 @@ BesselFrontend *bessel_frontend_open(const char *path, int *status) {
 
     g_filename = path;
     ast_root = NULL;
+    error_count = 0; 
     yyin = f;
     int rc = yyparse();
     fclose(f);
     yyin = NULL;
 
-    if (rc != 0 || !ast_root) {
+    if (rc != 0 || error_count > 0 || !ast_root) {
         fprintf(stderr, "%s: parse failed; no AST produced\n", path);
         if (status) *status = 1;
         return NULL;

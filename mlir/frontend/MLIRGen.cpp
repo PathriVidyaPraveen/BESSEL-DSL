@@ -1030,31 +1030,6 @@ void MLIRGen::emitModuleAttrs() {
   module->setAttr("bessel.step", builder.getArrayAttr(step));
 }
 
-// First operator-typed value reachable from an expression (used to find the
-// Hamiltonian in `equation TISE: ...`).
-static Value findOperator(const void *e, llvm::StringMap<Value> &vars) {
-  if (!e) return Value();
-  switch (bessel_expr_kind(e)) {
-    case EXPR_VAR: {
-      const char *n = bessel_expr_var(e);
-      if (!n) return Value();
-      auto it = vars.find(n);
-      if (it != vars.end() && isa<OperatorType>(it->second.getType())) return it->second;
-      return Value();
-    }
-    case EXPR_BINARY: {
-      if (Value v = findOperator(bessel_expr_lhs(e), vars)) return v;
-      return findOperator(bessel_expr_rhs(e), vars);
-    }
-    case EXPR_CALL: {
-      for (size_t i = 0; i < bessel_expr_call_num_args(e); ++i)
-        if (Value v = findOperator(bessel_expr_call_arg(e, i), vars)) return v;
-      return Value();
-    }
-    default: return Value();
-  }
-}
-
 // Name of the field the equation governs, if it has been declared.
 static const char *governedField(const BesselFrontend *fe, llvm::StringMap<Value> &vars) {
   if (const char *g = bessel_governed_field(fe))
@@ -1264,18 +1239,6 @@ void MLIRGen::emitEquation(const void *p, llvm::StringMap<Value> &vars) {
   const char *cls = bessel_phys_equation(p);
   if (!cls || !llvm::StringRef(cls).equals_insensitive("TISE")) return;
 
-  Value op = findOperator(bessel_eq_lhs(p), vars);
-  if (!op) op = findOperator(bessel_eq_rhs(p), vars);
-  if (!op) { // fall back to the only operator that was declared
-    for (auto &kv : vars)
-      if (isa<OperatorType>(kv.second.getType())) { op = kv.second; break; }
-  }
-  if (!op) {
-    std::string seen;
-    for (auto &kv : vars) seen += (seen.empty() ? "" : ", ") + kv.first().str();
-    llvm::report_fatal_error(llvm::Twine("equation TISE: no operator declared (names in scope: ") + seen + ")");
-  }
-
   const char *fname = governedField(fe, vars);
   if (!fname) {
     std::string seen;
@@ -1285,13 +1248,42 @@ void MLIRGen::emitEquation(const void *p, llvm::StringMap<Value> &vars) {
                              (g ? g : "<none>") + "'; names in scope: " + seen + ")");
   }
   Value field = vars[fname];
+  auto fty = cast<FieldType>(field.getType());
+
+  // Build H from the classified terms of the equation itself (spec 6.4),
+  // the same way emitEvolve does, instead of guessing a declared operator:
+  //   c * laplacian(psi)  ->  bessel.kinetic with mass m = -hbar^2 / (2c)
+  //   potential terms     ->  bessel.potential of their summed field
+  double kinetic = 0.0;
+  SmallVector<const void *> potCoeffs;
+  for (size_t i = 0; i < bessel_num_eq_terms(fe); ++i) {
+    int kind = bessel_eq_term_kind(fe, i);
+    if (kind == BESSEL_TERM_KINETIC)
+      kinetic += bessel_eq_term_value(fe, i);
+    else if (kind == BESSEL_TERM_POTENTIAL) {
+      if (const void *c = bessel_eq_term_coeff(fe, i)) potCoeffs.push_back(c);
+    }
+  }
+  if (!(kinetic < 0.0))
+    llvm::report_fatal_error("equation TISE: the coefficient of laplacian(psi) must be negative");
+  double hbar = bessel_hbar(fe);
+  double mass = -(hbar * hbar) / (2.0 * kinetic);
+
+  Type f64 = builder.getF64Type();
+  auto opTy = OperatorType::get(builder.getContext(), fty.getElementType(), fty.getArity());
+  Value m = builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(mass));
+  Value op = builder.create<KineticOp>(loc, opTy, m);
+  if (Value pot = buildPotentialField(potCoeffs, fty, vars)) {
+    Value vop = builder.create<PotentialOp>(loc, opTy, pot);
+    op = builder.create<AddOperatorOp>(loc, opTy, op, vop);
+  }
 
   DictionaryAttr stencil = builder.getDictionaryAttr({
       builder.getNamedAttr("equation", builder.getStringAttr("TISE")),
+      builder.getNamedAttr("kinetic", builder.getF64FloatAttr(kinetic)),
   });
-  auto es = builder.create<EigensolveOp>(
-      loc, cast<FieldType>(field.getType()), builder.getF64Type(), op, field,
-      builder.getStringAttr("TISE"), stencil);
+  auto es = builder.create<EigensolveOp>(loc, fty, f64, op, field,
+                                         builder.getStringAttr("TISE"), stencil);
   vars[fname] = es.getEigenstate();
   vars["E"] = es.getEigenvalue();
 }

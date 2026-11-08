@@ -21,4 +21,11 @@ double bessel_wall_time(void);
 }
 #endif
 
+#include <stdint.h>
+double bessel_tise_lowest_mr(int64_t v_rank, void *v_desc,
+    int64_t psi_rank, void *psi_desc,
+    int64_t steps_rank, void *steps_desc,
+    double kinetic, int64_t bnd_kind,
+    int64_t psi_complex);
+
 #endif
