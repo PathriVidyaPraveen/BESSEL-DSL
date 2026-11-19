@@ -130,16 +130,16 @@ Type *sema_check_var_decl(SemaCtx *ctx, Node *decl) {
     return res;
 }
 
-//checks whether every possible path through a statement returns a value
+//checks that a statement ends in a return on every path (spec 2.1.7: the last
+//statement of a function body is `return expr;` or an if/else whose branches
+//both end this way)
 static int always_returns(const Node *s) {
     if (!s) return 0;
     switch (s->kind) {
     case K_RETURN:
         return 1;
     case K_BLOCK:
-        for (int k = 0; k < s->nkids; k++)
-            if (always_returns(s->kids[k])) return 1;
-        return 0;
+        return s->nkids > 0 && always_returns(s->kids[s->nkids - 1]);
     case K_IF:
         return s->nkids >= 3 && s->kids[2]->kind != K_EMPTY && always_returns(s->kids[1]) && always_returns(s->kids[2]);
     default:

@@ -1,4 +1,6 @@
 BIN=${BIN:-./build/bessel}
+P4_TMP=$(mktemp -d)
+trap 'rm -rf "$P4_TMP"' EXIT
 VALID=tests/p4_valid.bessel
 INVALID=tests/p4_errors.bessel
 fail=0
@@ -15,7 +17,7 @@ bad() {
 check_ast() {
     pattern=$1
     description=$2
-    if grep -Eq "$pattern" /tmp/p4_valid.out; then
+    if grep -Eq "$pattern" "$P4_TMP"/p4_valid.out; then
         ok "AST: $description"
     else
         bad "AST: $description"
@@ -27,7 +29,7 @@ check_diag() {
     expected=$2
     description=$3
 
-    count=$(grep -F -c "$message" /tmp/p4_errors.out || true)
+    count=$(grep -F -c "$message" "$P4_TMP"/p4_errors.out || true)
 
     if [ "$count" -eq "$expected" ]; then
         ok "diagnostic ($count): $description"
@@ -36,19 +38,19 @@ check_diag() {
     fi
 }
 
-"$BIN" --no-program-checks "$VALID" > /tmp/p4_valid.out 2>&1
+"$BIN" --no-program-checks "$VALID" > "$P4_TMP"/p4_valid.out 2>&1
 rc=$?
 
 if [ "$rc" -eq 0 ]; then
     ok "valid program accepted"
 else
     bad "valid program should exit 0, got $rc"
-    cat /tmp/p4_valid.out
+    cat "$P4_TMP"/p4_valid.out
 fi
 
-if grep -q 'error:' /tmp/p4_valid.out; then
+if grep -q 'error:' "$P4_TMP"/p4_valid.out; then
     bad "valid program produced error diagnostics"
-    grep 'error:' /tmp/p4_valid.out
+    grep 'error:' "$P4_TMP"/p4_valid.out
 else
     ok "valid program has no error diagnostics"
 fi
@@ -98,23 +100,23 @@ check_ast 'units: natural' \
     "program metadata"
 
 
-"$BIN" --no-program-checks "$INVALID" > /tmp/p4_errors.out 2>&1
+"$BIN" --no-program-checks "$INVALID" > "$P4_TMP"/p4_errors.out 2>&1
 rc=$?
 
 if [ "$rc" -eq 3 ]; then
     ok "invalid program rejected with semantic exit code 3"
 else
     bad "invalid program should exit 3, got $rc"
-    cat /tmp/p4_errors.out
+    cat "$P4_TMP"/p4_errors.out
 fi
 
-errors=$(grep -c 'error:' /tmp/p4_errors.out || true)
+errors=$(grep -c 'error:' "$P4_TMP"/p4_errors.out || true)
 
 if [ "$errors" -eq 14 ]; then
     ok "invalid program reports exactly 14 errors"
 else
     bad "expected 14 errors, got $errors"
-    grep 'error:' /tmp/p4_errors.out
+    grep 'error:' "$P4_TMP"/p4_errors.out
 fi
 
 check_diag "cannot initialize int variable 'bad_scalar' with a value of type bool" \

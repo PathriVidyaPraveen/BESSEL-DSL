@@ -397,7 +397,8 @@ void sema_program_print(const SemProgram *p, FILE *out) {
     }
 
     fprintf(out, "  equation: %s", p->eq_class ? p->eq_class : "none");
-    if (p->governed) fprintf(out, ", governs %s, hbar = %g", p->governed, p->hbar);
+    if (p->governed) fprintf(out, ", governs %s, hbar = %g", p->governed,
+                             p->has_time ? p->time_hbar : p->hbar);
     fputc('\n', out);
     for (int k = 0; k < p->n_terms; k++){
         fprintf(out, "    term %d: %s, coefficient %g\n", k + 1,term_name(p->terms[k].kind), p->terms[k].value);

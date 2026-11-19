@@ -6,7 +6,7 @@ ok()  { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
 # valid program: exit 0, record shows the classified TISE
-out=$($BIN tests/p6_valid.bessel 2>&1); rc=$?
+out=$("$BIN" tests/p6_valid.bessel 2>&1); rc=$?
 good=1
 [ "$rc" -eq 0 ] || good=0
 echo "$out" | grep -q 'error:' && good=0
@@ -21,7 +21,7 @@ else
 fi
 
 # error program: exit 3, five errors
-out=$($BIN tests/p6_errors.bessel 2>&1); rc=$?
+out=$("$BIN" tests/p6_errors.bessel 2>&1); rc=$?
 n=$(echo "$out" | grep -c 'error:')
 nl=$(echo "$out" | grep -c 'nonlinear')
 op=$(echo "$out" | grep -c 'not an operator')

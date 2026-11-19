@@ -41,8 +41,7 @@ LogicalResult PointwiseOp::verify() {
 //integrate
 LogicalResult IntegrateOp::verify() {
   auto in = llvm::cast<FieldType>(getInput().getType());
-  if (in.getArity() != 1)
-    return emitOpError("integrate needs a field with arity 1, got arity ") << in.getArity();
+  // A multi-component field integrates to the sum over its components.
   if (getResult().getType() != in.getElementType())
     return emitOpError() << "result type must be " << in.getElementType() << " (the element type of the field), got " << getResult().getType();
   if (!(getCellVolume().convertToDouble() > 0.0) || !std::isfinite(getCellVolume().convertToDouble()))

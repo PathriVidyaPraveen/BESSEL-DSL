@@ -62,12 +62,14 @@ make clean
 
 ## Usage
 
+`build/bessel` is the front end (parsing and semantic analysis). The full compiler is the driver `mlir/build/bin/bessel` described in [Compiling BESSEL Programs](#compiling-bessel-programs).
+
 ```bash
-./build/bessel <program.bessel>
+./build/bessel [--parse-only] [--emit-stencil] [--no-program-checks] <program.bessel>
 ```
 
-- If the program is valid, its Abstract Syntax Tree (AST) is printed to standard output and the exit code is `0`.
-- If the program has errors, each lexical or syntax error is printed to standard error with its line and column, and the exit code is non-zero.
+- If the program is valid, the typed AST and the program record of semantic analysis are printed to standard output and the exit code is `0`. `--parse-only` prints the untyped AST; `--emit-stencil` prints the Stencil IR instead.
+- Every lexical or syntax error is printed to standard error with its line and column (exit code `1`); every semantic error likewise (exit code `3`). Independent errors are all reported.
 
 ### Running the lexer on its own
 
@@ -108,7 +110,7 @@ The driver compiles a `.bessel` program to a native executable:
 ./harmonic
 ```
 
-Scalar observables are printed to standard output as `name = value`. Field observables are written to `name.csv` in the current directory.
+Scalar observables are printed to standard output as `name = value`; in a TDSE or GPE program each one is printed twice, for the field at `from` and at `to`. A complex value is printed as `a + bi`; a part that is only rounding noise (below 1e-12 of the other part) is left out. Field observables are written to `name.csv` in the current directory, one entry per grid point, first declared axis fastest; an entry of a complex or multi-component field lists its components separated by `;`. If the GPE Picard iteration reaches its iteration limit before its tolerance, a warning goes to standard error.
 
 | Option | Meaning |
 |---|---|
@@ -163,6 +165,7 @@ Other test targets:
 | `make test-p5` | TDSE / GPE code generation against the reference C programs |
 | `make test-e2e` | all five examples through the driver (optimized and `-O0`) against the references, exit codes, every `--emit` stage |
 | `make test-opt` | the optimizations change no result |
+| `make test-spec` | spec conformance regressions in `tests/spec/` (diagnostics of spec 6.5, the TDSE/GPE left-hand side, potentials of functions, multi-component fields, units on constants); the back-end part runs when the driver is built |
 
 ## Benchmark
 

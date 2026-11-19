@@ -1,5 +1,5 @@
 /* Unit tests : operators, operator algebra, observables.
-   Build and run with: make test-p6-unit
+   Build and run with: make test-p6
    OK(name, cond) passes when cond is true. */
 #include <stdio.h>
 #include <stdlib.h>

@@ -139,7 +139,9 @@ bool parseArgs(int argc, char **argv, Args &a) {
       a.opt.temporalBlocking = a.opt.fusion = a.opt.vectorize = false;
       a.opt.tile = a.opt.parallelize = false;
     } else if (s == "-O" || s == "-O1" || s == "-O2" || s == "-O3") {
-      a.opt = bessel::OptOptions(); // everything on (the default)
+      // every pass on (the default); sizes and --opt-report given earlier stay
+      a.opt.temporalBlocking = a.opt.fusion = a.opt.vectorize = true;
+      a.opt.tile = a.opt.parallelize = true;
     } else if (s == "--no-temporal-blocking") {
       a.opt.temporalBlocking = false;
     } else if (s == "--no-fusion") {

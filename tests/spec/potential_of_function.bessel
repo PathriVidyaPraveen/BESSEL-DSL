@@ -1,0 +1,15 @@
+// potential() of a real function of the coordinates (spec 6.2)
+domain x = [-5, 5] step 0.1;
+real hbar = 1.0;
+real mass = 1.0;
+field psi : complex;
+real harmonic(real x) { return 0.5 * x^2; }
+initial psi(x) = exp(-x^2);
+operator H = kinetic(mass) + potential(harmonic(x));
+equation TDSE {
+    i * hbar * ddt(psi) = H(psi);
+}
+boundary psi { dirichlet(0.0); }
+evolve psi { from 0.0; to 0.1; step 0.01; }
+observable energy = expectation(H, psi);
+observable shifted = 2.0 * integrate(abs(psi)^2);

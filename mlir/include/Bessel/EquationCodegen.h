@@ -9,8 +9,9 @@
 //       2D/3D : ADI, one Thomas line solve per grid line, sweep order
 //               reversed on alternate steps
 //       GPE   : the same step inside a Picard iteration (scf.while)
-//   bessel.eigensolve (TISE) -> left untouched here (Person 6 adds the
-//       sparse assembly + eigensolver path in generateEigensolve()).
+//   bessel.eigensolve (TISE) -> potential field + call of the runtime
+//       eigensolver bessel_tise_lowest_mr (CSR Hamiltonian from the same
+//       stencil weights, ARPACK Lanczos; spec 3.5.7, 5.2.2).
 //
 // The generated code works on memrefs: stencil and pointwise nests are
 // affine (the right-hand side uses AffineEmitter::stencilInto from
@@ -31,8 +32,7 @@ namespace bessel {
 // Expand one TDSE / GPE evolve op in place. `grid` comes from readGridSpec().
 mlir::LogicalResult generateTimeEvolution(EvolveOp op, const GridSpec &grid);
 
-// TISE dispatch point (spec 5.2.2). Currently a stub that leaves the op for
-// --lower-bessel-to-affine (which accepts it only with stub-solvers=true).
+// Expand one TISE eigensolve op (spec 5.2.2) into the eigensolver call.
 mlir::LogicalResult generateEigensolve(EigensolveOp op, const GridSpec &grid);
 
 std::unique_ptr<mlir::Pass> createEquationCodegenPass();

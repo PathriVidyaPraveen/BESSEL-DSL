@@ -11,7 +11,7 @@ WORK=${WORK:-$ROOT/build/optcheck}
 RT=$ROOT/runtime
 PY=${PYTHON:-python3}
 PIPE=${PIPE:---bessel-optimize}
-LIBS="-larpack -llapack -lblas -lgfortran -lm"
+EIGS_LIBS=${BESSEL_EIGS_LIBS:--larpack -llapack -lblas -lgfortran}
 fail=0
 
 [ -x "$OPT" ] || { echo "bessel-opt not found at $OPT (build mlir/ first)"; exit 2; }
@@ -57,6 +57,9 @@ echo "  opt  : $(cat "$H/time_opt.txt")"
 for ex in 9_1_free_particle 9_2_barrier_2d 9_3_harmonic_tise 9_4_condensate_gpe 9_5_spinor_tdse; do
   d=$WORK/ex$ex; mkdir -p "$d/compiled" "$d/reference"
   src=$ROOT/examples/example_$ex.bessel; refargs=""
+  # only the TISE program needs the eigensolver (as in the driver)
+  if [ $ex = 9_3_harmonic_tise ]; then EIG="$RT/bessel_eigs.c"; LIBS="$EIGS_LIBS -lm"
+  else EIG=""; LIBS="-lm"; fi
   if [ $ex = 9_2_barrier_2d ]; then   # 51 steps, as in run_p5.sh
     sed 's/to *20\.0;/to 0.51;/' "$src" > "$d/short.bessel"; src=$d/short.bessel; refargs=51
   fi
@@ -64,7 +67,7 @@ for ex in 9_1_free_particle 9_2_barrier_2d 9_3_harmonic_tise 9_4_condensate_gpe 
      "$OPT" "$d/compiled/affine.mlir" "$PIPE" -o "$d/compiled/opt.mlir" &&
      lower "$d/compiled/opt.mlir" "$d/compiled/prog.ll" &&
      "$CC_BIN" -O2 -Wno-override-module "$d/compiled/prog.ll" "$WORK/main.c" \
-         "$RT/bessel_runtime.c" "$RT/bessel_runtime_mlir.c" "$RT/bessel_eigs.c" \
+         "$RT/bessel_runtime.c" "$RT/bessel_runtime_mlir.c" ${EIG:+"$EIG"} \
          -I"$RT" $LIBS -o "$d/compiled/prog" &&
      (cd "$d/compiled" && ./prog > stdout.txt) &&
      "$CC_BIN" -O2 "$ROOT/examples/example_$ex.c" "$RT/bessel_runtime.c" -I"$RT" -lm \

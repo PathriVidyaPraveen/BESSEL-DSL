@@ -1,0 +1,29 @@
+// Spec 6.5: a dimensioned program rejected for exactly two reasons
+domain x = [0, 1e-9 @ (m)] step 1e-11 @ (m);
+
+real hbar = REDUCED_PLANCK_CONSTANT @ (J*s);
+real mass = ELECTRON_MASS @ (kg);
+
+field psi : complex;               // arity 1
+
+initial psi(x) =
+    exp(-(x - 5e-10 @ (m))^2 / (2 * (1e-10 @ (m))^2));
+
+equation TDSE {
+    i * hbar * ddt(psi) =
+    -(hbar * hbar / (2 * mass)) * laplacian(psi)
+    + 5 * psi;                     // dimension error
+}
+
+boundary psi {
+    periodic;
+}
+
+evolve psi {
+    from 0.0 @ (s);
+    to 1e-15 @ (s);
+    step 1e-17 @ (s);
+}
+
+operator Sz = sigma_z;            // requires arity 2
+observable spin = expectation(Sz, psi); // arity error

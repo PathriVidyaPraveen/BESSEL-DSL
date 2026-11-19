@@ -180,6 +180,8 @@ static int simple_eval(const BesselFrontend *fe, const Node *n, double complex *
         double scale = 1.0;
         Dim dim;
         if (!simple_eval(fe, kid(n, 0), out)) return 0;
+        /* spec 2.1.5: on a built-in constant `@` only asserts the dimension */
+        if (kid(n, 0) && kid(n, 0)->kind == K_CONST) return 1;
         if (g_sema && kid(n, 1) && sema_eval_unit(g_sema, kid(n, 1), &scale, &dim)) *out *= scale;
         return 1;
     }
@@ -309,7 +311,8 @@ static void fe_destroy(BesselFrontend *fe) {
 /* Open / print / close                                                      */
 /* ------------------------------------------------------------------------ */
 
-/* status: 0 = ok, 1 = cannot open file, 2 = parse error, 3 = out of memory. */
+/* status: 0 = ok, 1 = cannot open file or lexical / syntax error,
+ * 3 = semantic error, 4 = out of memory. */
 BesselFrontend *bessel_frontend_open(const char *path, int *status) {
     if (status) *status = 0;
 
@@ -448,6 +451,16 @@ int bessel_axis_periodic(const BesselFrontend *fe, size_t i) {
 }
 double bessel_hbar(const BesselFrontend *fe) {
     return (fe && fe->prog) ? fe->prog->hbar : 1.0;
+}
+double bessel_time_hbar(const BesselFrontend *fe) {
+    return (fe && fe->prog && fe->prog->time_hbar > 0.0) ? fe->prog->time_hbar : bessel_hbar(fe);
+}
+int bessel_observable_is_field(const BesselFrontend *fe, const char *name) {
+    if (!fe || !fe->prog || !name) return -1;
+    for (int i = 0; i < fe->prog->n_observables; i++)
+        if (fe->prog->observables[i].name && !strcmp(fe->prog->observables[i].name, name))
+            return fe->prog->observables[i].is_field ? 1 : 0;
+    return -1;
 }
 double bessel_cell_volume(const BesselFrontend *fe) {
     double v = 1.0;
@@ -781,6 +794,8 @@ double bessel_expr_annot_scale(const void *e) {
     const Node *n = CN(e);
     double scale = 1.0;
     Dim dim;
+    /* spec 2.1.5: a built-in constant is never rescaled by its unit */
+    if (kid(n, 0) && kid(n, 0)->kind == K_CONST) return 1.0;
     if (g_sema && kid(n, 1) && sema_eval_unit(g_sema, kid(n, 1), &scale, &dim))
         return scale;
     return 1.0;

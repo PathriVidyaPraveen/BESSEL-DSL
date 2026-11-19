@@ -808,14 +808,16 @@ LogicalResult TimeEvolutionGen::emitGPE() {
   Value even = rank > 1 ? parityIsEven(b, loc, loop.getInductionVar()) : Value();
   emitCopy(S, Uit, arity); // u(0) = psi(n)
 
-  Type idxTy = b.getIndexType(), i1 = b.getI1Type();
+  Type idxTy = b.getIndexType(), i1 = b.getI1Type(), f64 = b.getF64Type();
   Value start = b.create<arith::ConstantIndexOp>(loc, 0).getResult();
   Value goOn = b.create<arith::ConstantOp>(loc, b.getBoolAttr(true)).getResult();
+  Value zeroD = b.create<arith::ConstantOp>(loc, b.getF64FloatAttr(0.0)).getResult();
   double tol2 = picardTol * picardTol;
   bool ok = true;
 
-  b.create<scf::WhileOp>(
-      loc, TypeRange{idxTy, i1}, ValueRange{start, goOn},
+  // carries (k, continue, last max |u(k+1) - u(k)|^2)
+  auto picard = b.create<scf::WhileOp>(
+      loc, TypeRange{idxTy, i1, f64}, ValueRange{start, goOn, zeroD},
       [&](OpBuilder &nb, Location nl, ValueRange args) {
         nb.create<scf::ConditionOp>(nl, args[1], args);
       },
@@ -831,8 +833,9 @@ LogicalResult TimeEvolutionGen::emitGPE() {
         Value k1 = b.create<arith::AddIOp>(loc, args[0],
                                            b.create<arith::ConstantIndexOp>(loc, 1))
                        .getResult();
+        // unordered: a NaN residual (a diverging iteration) is not converged
         Value notConverged =
-            b.create<arith::CmpFOp>(loc, arith::CmpFPredicate::OGE, d2,
+            b.create<arith::CmpFOp>(loc, arith::CmpFPredicate::UGE, d2,
                                     b.create<arith::ConstantOp>(loc, b.getF64FloatAttr(tol2)))
                 .getResult();
         Value more = b.create<arith::CmpIOp>(
@@ -840,10 +843,34 @@ LogicalResult TimeEvolutionGen::emitGPE() {
                           b.create<arith::ConstantIndexOp>(loc, picardMaxIter))
                          .getResult();
         Value cont = b.create<arith::AndIOp>(loc, notConverged, more).getResult();
-        b.create<scf::YieldOp>(loc, ValueRange{k1, cont});
+        b.create<scf::YieldOp>(loc, ValueRange{k1, cont, d2});
       });
   if (!ok)
     return failure();
+
+  // The iteration limit was reached before the tolerance: tell the user
+  // (once, from the runtime) instead of continuing silently.
+  {
+    Value lastD2 = picard.getResult(2);
+    Value failedConv =
+        b.create<arith::CmpFOp>(loc, arith::CmpFPredicate::UGE, lastD2,
+                                b.create<arith::ConstantOp>(loc, b.getF64FloatAttr(tol2)))
+            .getResult();
+    ModuleOp module = op->getParentOfType<ModuleOp>();
+    FunctionType warnTy = b.getFunctionType({b.getI64Type(), f64}, TypeRange{});
+    func::FuncOp warn = module.lookupSymbol<func::FuncOp>("bessel_picard_not_converged");
+    if (!warn) {
+      OpBuilder mb(module.getContext());
+      mb.setInsertionPointToStart(module.getBody());
+      warn = mb.create<func::FuncOp>(module.getLoc(), "bessel_picard_not_converged", warnTy);
+      warn.setPrivate();
+    }
+    auto ifOp = b.create<scf::IfOp>(loc, failedConv, /*withElse=*/false);
+    OpBuilder::InsertionGuard g3(b);
+    b.setInsertionPointToStart(&ifOp.getThenRegion().front());
+    Value step = b.create<arith::IndexCastOp>(loc, b.getI64Type(), loop.getInductionVar()).getResult();
+    b.create<func::CallOp>(loc, warn, ValueRange{step, lastD2}); // squared residual
+  }
   emitCopy(Uit, S, arity); // psi(n+1) = u(k+1)
   return success();
 }

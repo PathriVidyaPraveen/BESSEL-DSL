@@ -124,7 +124,8 @@ typedef struct {
     const char *eq_class; // TDSE/TISE/GPE
     Node *equation;
     const char *governed;
-    double hbar;
+    double hbar;       // global hbar, used by kinetic(m)
+    double time_hbar;  // hbar of i * hbar * ddt(psi) on the TDSE / GPE left-hand side
     SemTerm *terms;int n_terms;
     SemBoundary boundary;
     int has_time;

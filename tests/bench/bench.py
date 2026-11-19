@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+"""Chapter 8 benchmark: BESSEL-generated code against the hand-written C references.
+
+Every build is first checked against its baseline and physical invariants;
+only correct runs are timed. Results go to build/bench/results.csv and report.md.
+"""
 
 import argparse
 import os

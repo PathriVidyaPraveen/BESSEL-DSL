@@ -63,7 +63,10 @@ double bessel_axis_lo(const BesselFrontend *fe, size_t i);
 double bessel_axis_step(const BesselFrontend *fe, size_t i);
 int64_t bessel_axis_points(const BesselFrontend *fe, size_t i); /* grid points N */
 int bessel_axis_periodic(const BesselFrontend *fe, size_t i);
-double bessel_hbar(const BesselFrontend *fe);
+double bessel_hbar(const BesselFrontend *fe);      /* global hbar, used by kinetic(m) */
+double bessel_time_hbar(const BesselFrontend *fe); /* hbar of i * hbar * ddt(psi) */
+/* 1 if the observable named `name` is field-valued, 0 if scalar, -1 if unknown */
+int bessel_observable_is_field(const BesselFrontend *fe, const char *name);
 double bessel_cell_volume(const BesselFrontend *fe); /* product of axis steps */
 
 /* Field element kind (0 int, 1 real, 2 complex, 3 bool) and arity; -1 if unknown. */

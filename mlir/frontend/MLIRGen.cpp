@@ -585,24 +585,32 @@ Value MLIRGen::buildFieldExpr(const void *e, llvm::StringMap<Value> &vars) {
   collectFields(e, vars, names);
   if (names.empty()) llvm::report_fatal_error("internal error: field expression without a field");
 
+  // Pointwise arithmetic is component-wise (spec 2.1.3, 6.2): with fields of
+  // arity k (and possibly arity-1 fields broadcast over the components) the
+  // expression is evaluated once per component and the result has arity k.
   SmallVector<Value> inputs;
   SmallVector<Type> argTypes;
+  SmallVector<int64_t> arities, firstArg;
   ArrayRef<int64_t> shape;
+  int64_t arity = 1;
   for (const std::string &nm : names) {
     Value f = vars[nm];
     auto ft = cast<FieldType>(f.getType());
-    if (ft.getArity() != 1)
-      llvm::report_fatal_error(llvm::Twine("arithmetic on the multi-component field '") + nm +
-                               "' is not supported yet");
     if (inputs.empty()) shape = ft.getShape();
     else if (ft.getShape() != shape)
       llvm::report_fatal_error("fields in one expression must have the same grid");
+    if (ft.getArity() > 1) {
+      if (arity > 1 && arity != ft.getArity())
+        llvm::report_fatal_error("fields of different arity in one expression");
+      arity = ft.getArity();
+    }
+    firstArg.push_back((int64_t)argTypes.size());
+    arities.push_back(ft.getArity());
     inputs.push_back(f);
-    argTypes.push_back(ft.getElementType());
+    for (int64_t c = 0; c < ft.getArity(); ++c) argTypes.push_back(ft.getElementType());
   }
 
-  
-  Type placeholder = FieldType::get(builder.getContext(), builder.getF64Type(), 1, shape);
+  Type placeholder = FieldType::get(builder.getContext(), builder.getF64Type(), arity, shape);
   auto pw = builder.create<PointwiseOp>(loc, placeholder, ValueRange(inputs));
   Type resultElem;
   {
@@ -613,15 +621,19 @@ Value MLIRGen::buildFieldExpr(const void *e, llvm::StringMap<Value> &vars) {
                                 : &region.front();
     builder.setInsertionPointToStart(blk);
 
-    llvm::StringMap<Value> bodyVars = vars;
-    for (size_t i = 0; i < names.size(); ++i)
-      bodyVars[names[i]] = blk->getArgument(i); // now scalars -> no recursion
-
-    Value r = buildExpr(e, bodyVars);
-    builder.create<YieldOp>(loc, ValueRange(r));
-    resultElem = r.getType();
+    SmallVector<Value> results;
+    for (int64_t c = 0; c < arity; ++c) {
+      llvm::StringMap<Value> bodyVars = vars;
+      for (size_t i = 0; i < names.size(); ++i) // now scalars -> no recursion
+        bodyVars[names[i]] = blk->getArgument(firstArg[i] + (arities[i] > 1 ? c : 0));
+      results.push_back(buildExpr(e, bodyVars));
+    }
+    resultElem = results.front().getType();
+    for (Value r : results) resultElem = commonType(resultElem, r.getType());
+    for (Value &r : results) r = coerce(builder, loc, r, resultElem);
+    builder.create<YieldOp>(loc, ValueRange(results));
   }
-  pw.getResult().setType(FieldType::get(builder.getContext(), resultElem, 1, shape));
+  pw.getResult().setType(FieldType::get(builder.getContext(), resultElem, arity, shape));
   return pw.getResult();
 }
 
@@ -903,7 +915,29 @@ Value MLIRGen::buildOperatorExpr(const void *e, llvm::StringMap<Value> &vars) {
         mass = coerce(builder, loc, buildExpr(arg, vars), builder.getF64Type());
       return builder.create<KineticOp>(loc, opTy, mass);
     }
-    if (n == "potential") return builder.create<PotentialOp>(loc, opTy, buildExpr(bessel_expr_call_arg(e, 0), vars));
+    if (n == "potential") {
+      // potential(V) of a real field V, or of any real scalar expression of
+      // the coordinates (spec 6.2: "a real-valued field or function"), which
+      // is evaluated at every grid point.
+      const void *arg = bessel_expr_call_arg(e, 0);
+      Value v;
+      if (bessel_expr_kind(arg) == EXPR_VAR) {
+        const char *an = bessel_expr_var(arg);
+        auto it = an ? vars.find(an) : vars.end();
+        if (it != vars.end())
+          if (auto ft = dyn_cast<FieldType>(it->second.getType()))
+            if (ft.getElementType().isF64() && ft.getArity() == 1) v = it->second;
+      }
+      if (!v) {
+        SmallVector<int64_t> shape;
+        for (size_t a = 0; a < bessel_num_axes(fe); ++a) shape.push_back(bessel_axis_points(fe, a));
+        if (shape.empty()) shape.push_back(1);
+        Type gridTy = FieldType::get(builder.getContext(), builder.getF64Type(), 1, shape);
+        const void *coeffs[1] = {arg};
+        v = buildPotentialField(coeffs, gridTy, vars);
+      }
+      return builder.create<PotentialOp>(loc, opTy, v);
+    }
     if (n == "momentum") return builder.create<MomentumOp>(loc, opTy, builder.getI64IntegerAttr((int64_t)bessel_num_axes(fe)));
     if (n == "position") return builder.create<PositionOp>(loc, opTy, builder.getI64IntegerAttr((int64_t)bessel_num_axes(fe)));
     if (n == "commutator") {
@@ -1115,23 +1149,22 @@ void MLIRGen::emitMain() {
   }
 
   // Boundary ops modify the field in place, so they must come before the
-  // equation / evolve that consumes it.
+  // equation / evolve that consumes it. The program has one boundary
+  // condition (that of the solved field), so it is emitted once, however many
+  // boundary declarations the source has.
   for (const void *item : lateItems)
-    if (bessel_item_kind(item) == BESSEL_ITEM_BOUNDARY) emitBoundary(vars);
-  
-  // Spec: scalar observables are computed at "from" AND at "to". Emit them once
-  // before the time evolution too (field observables are written once, at the end).
+    if (bessel_item_kind(item) == BESSEL_ITEM_BOUNDARY) { emitBoundary(vars); break; }
+
+  // Spec 3.4.7: scalar observables are computed at "from" AND at "to". Emit them
+  // once before the time evolution too (field observables are written once, at the end).
   bool hasEvolve = false;
   for (const void *item : lateItems)
     if (bessel_item_kind(item) == BESSEL_ITEM_EVOLVE) hasEvolve = true;
   if (hasEvolve) {
     for (const void *item : deferredObservables) {
       const void *ex = bessel_phys_expr(item);
-      if (!ex || bessel_expr_kind(ex) != EXPR_CALL) continue;
-      const char *cn = bessel_expr_call_name(ex);
-      StringRef cname = cn ? cn : "";
-      if (cname != "expectation" && cname != "integrate") continue; // not a scalar
       const char *name = bessel_phys_name(item);
+      if (!ex || bessel_observable_is_field(fe, name) != 0) continue; // scalars only
       Value v = buildExpr(ex, vars);
       builder.create<OutputOp>(loc, v, builder.getStringAttr(name ? name : "observable"));
     }
@@ -1413,7 +1446,7 @@ void MLIRGen::emitEvolve(const void *p, llvm::StringMap<Value> &vars) {
       builder.getNamedAttr("to", builder.getF64FloatAttr(t1)),
       builder.getNamedAttr("step", builder.getF64FloatAttr(dt)),
       builder.getNamedAttr("kinetic", builder.getF64FloatAttr(kinetic)),
-      builder.getNamedAttr("hbar", builder.getF64FloatAttr(bessel_hbar(fe))),
+      builder.getNamedAttr("hbar", builder.getF64FloatAttr(bessel_time_hbar(fe))),
       builder.getNamedAttr("nsteps", builder.getI64IntegerAttr((int64_t)nsteps)),
   };
   if (isGPE) {

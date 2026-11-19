@@ -50,6 +50,8 @@ static int has_spin(SemaCtx *ctx, Node *n) {
     return 0;
 }
 
+static const char *expr_str(const Node *n, char *buf, size_t size);
+
 /* dimensions used by the built-ins */
 static Dim dim_energy(void) { Dim d = dim_zero(); d.e[0]=1; d.e[1]=2; d.e[2]=-2; return d; }
 static Dim dim_moment(void) { Dim d = dim_zero(); d.e[0]=1; d.e[1]=1; d.e[2]=-1; return d; }
@@ -122,7 +124,11 @@ Type *sema_check_operator_builtin(SemaCtx *ctx, Node *call, Type **argt, int nar
         if (a->kind != TY_OPERATOR) { sema_error(ctx, call, "expectation(): first argument must be an operator"); return type_error(); }
         if (f->kind != TY_FIELD)    { sema_error(ctx, call, "expectation(): second argument must be a field"); return type_error(); }
         if (a->arity && a->arity != f->arity) {
-            sema_error(ctx, call, "expectation(): operator arity %d does not match field arity %d", a->arity, f->arity);
+            const Node *al = call->nkids > 0 ? call->kids[0] : NULL;
+            char b1[128], b2[128];
+            sema_error(ctx, call, "expectation() arity mismatch -- operator %s expects arity %d, field %s has arity %d",
+                       al && al->nkids > 0 ? expr_str(al->kids[0], b1, sizeof b1) : "?", a->arity,
+                       al && al->nkids > 1 ? expr_str(al->kids[1], b2, sizeof b2) : "?", f->arity);
             return type_error();
         }
         /* [A] * [f]^2 * L^d */
@@ -700,20 +706,17 @@ static int is_imag(SemaCtx *ctx, Node *n) {
     Symbol *s = sema_lookup(ctx, n->sval);
     return s && s->kind == SYM_IMAG_UNIT;
 }
-static int is_hbar(Node *n) {
-    return n && n->kind == K_IDENT && n->sval && strcmp(n->sval, "hbar") == 0;
-}
-
-/* count i, hbar and ddt on the TDSE/GPE left-hand side */
+/* count i, hbar and ddt on the TDSE/GPE left-hand side (spec 6.4: the
+ * product of i, a positive real constant hbar and ddt(psi), in any order).
+ * The value of the hbar factor is returned in *hb. */
 static int time_factors(SemaCtx *ctx, Node *n, int *ni, int *nh, int *nd,
-                        const char **gov, int report) {
+                        const char **gov, double *hb, int report) {
     if (n->kind == K_BINOP && n->sval && n->sval[0] == '*' && n->sval[1] == 0) {
-        int l = time_factors(ctx, n->kids[0], ni, nh, nd, gov, report);
-        int r = time_factors(ctx, n->kids[1], ni, nh, nd, gov, report);
+        int l = time_factors(ctx, n->kids[0], ni, nh, nd, gov, hb, report);
+        int r = time_factors(ctx, n->kids[1], ni, nh, nd, gov, hb, report);
         return l && r;
     }
     if (is_imag(ctx, n)) { (*ni)++; return 1; }
-    if (is_hbar(n))      { (*nh)++; return 1; }
     if (call_named(n, "ddt")) {
         Node *a = call_arg0(n);
         if (a && a->kind == K_IDENT && a->sval) {
@@ -723,13 +726,27 @@ static int time_factors(SemaCtx *ctx, Node *n, int *ni, int *nh, int *nd,
         if (report) sema_error(ctx, n, "ddt() must be applied to a declared field");
         return 0;
     }
-    if (report) sema_error(ctx, n, "the left-hand side may only contain i, hbar and ddt(psi)");
+    {
+        Type *t = sema_get_type(ctx, n);
+        double v; Dim d;
+        if (t && !type_is_error(t) && t->kind == TY_VALUE &&
+            (t->scalar == SC_INT || t->scalar == SC_REAL) && sema_const_real(ctx, n, &v, &d)) {
+            if (!(v > 0.0)) {
+                if (report) sema_error(ctx, n, "hbar on the left-hand side must be a positive constant, got %g", v);
+                return 0;
+            }
+            (*nh)++;
+            *hb = v;
+            return 1;
+        }
+    }
+    if (report) sema_error(ctx, n, "the left-hand side may only contain i, a positive real constant hbar and ddt(psi)");
     return 0;
 }
 
-static const char *check_time_lhs(SemaCtx *ctx, Node *lhs, int report) {
+static const char *check_time_lhs(SemaCtx *ctx, Node *lhs, double *hb, int report) {
     int ni = 0, nh = 0, nd = 0; const char *gov = NULL;
-    if (!time_factors(ctx, lhs, &ni, &nh, &nd, &gov, report)) return NULL;
+    if (!time_factors(ctx, lhs, &ni, &nh, &nd, &gov, hb, report)) return NULL;
     if (ni != 1 || nh != 1 || nd != 1) {
         if (report) sema_error(ctx, lhs, "left-hand side must be i * hbar * ddt(psi)");
         return NULL;
@@ -761,7 +778,7 @@ static const char *check_tise_rhs(SemaCtx *ctx, Node *rhs, int report) {
 /* find governed field, collect terms, count kinds */
 static const char *classify_equation(SemaCtx *ctx, Node *eq, int report,
                                      SemTerm **arr, int *nt, int *cap,
-                                     int *nk, int *np, int *nn) {
+                                     int *nk, int *np, int *nn, double *hb) {
     const char *cls = eq->sval;
     Node *lhs = eq->nkids > 0 ? eq->kids[0] : NULL;
     Node *rhs = eq->nkids > 1 ? eq->kids[1] : NULL;
@@ -770,7 +787,7 @@ static const char *classify_equation(SemaCtx *ctx, Node *eq, int report,
     if (!lhs || !rhs) return NULL;
 
     if (!strcmp(cls, "TDSE") || !strcmp(cls, "GPE")) {
-        gov = check_time_lhs(ctx, lhs, report);
+        gov = check_time_lhs(ctx, lhs, hb, report);
         ham = rhs;
     } else if (!strcmp(cls, "TISE")) {
         if (report && (has_ddt(lhs) || has_ddt(rhs)))
@@ -793,12 +810,155 @@ static const char *classify_equation(SemaCtx *ctx, Node *eq, int report,
 }
 
 
+/* short source text of an expression, for diagnostics */
+static void expr_text(const Node *n, char *buf, size_t size, size_t *pos) {
+    if (!n || *pos + 1 >= size) return;
+#define PUT(...) do { int w_ = snprintf(buf + *pos, size - *pos, __VA_ARGS__); \
+                      if (w_ > 0) *pos = (*pos + (size_t)w_ < size) ? *pos + (size_t)w_ : size - 1; } while (0)
+    switch (n->kind) {
+    case K_INT_LIT:  PUT("%lld", (long long)n->ival); break;
+    case K_REAL_LIT: PUT("%g", n->fval); break;
+    case K_BOOL_LIT: PUT("%s", n->ival ? "true" : "false"); break;
+    case K_CONST: case K_IDENT: PUT("%s", n->sval ? n->sval : "?"); break;
+    case K_UNOP:
+        PUT("%s", n->sval ? n->sval : "");
+        if (n->nkids) expr_text(n->kids[0], buf, size, pos);
+        break;
+    case K_BINOP:
+        if (n->nkids < 2) break;
+        expr_text(n->kids[0], buf, size, pos);
+        PUT(" %s ", n->sval ? n->sval : "?");
+        expr_text(n->kids[1], buf, size, pos);
+        break;
+    case K_CALL:
+        PUT("%s(", n->sval ? n->sval : "?");
+        if (n->nkids > 0)
+            for (int k = 0; k < n->kids[0]->nkids; k++) {
+                if (k) PUT(", ");
+                expr_text(n->kids[0]->kids[k], buf, size, pos);
+            }
+        PUT(")");
+        break;
+    case K_ANNOT:
+        if (n->nkids) expr_text(n->kids[0], buf, size, pos);
+        PUT(" @ (...)");
+        break;
+    default: PUT("..."); break;
+    }
+#undef PUT
+}
+
+static const char *expr_str(const Node *n, char *buf, size_t size) {
+    size_t pos = 0;
+    if (size) buf[0] = '\0';
+    expr_text(n, buf, size, &pos);
+    return buf;
+}
+
+/* a dimension as a unit name when it has a common one: [J], [m], ... */
+static const char *dim_name(Dim d, char *buf, size_t size) {
+    static const struct { const char *name; double e[DIM_N]; } named[] = {
+        { "J",   {1, 2, -2, 0, 0, 0, 0} }, { "J*s", {1, 2, -1, 0, 0, 0, 0} },
+        { "m",   {0, 1, 0, 0, 0, 0, 0} },  { "s",   {0, 0, 1, 0, 0, 0, 0} },
+        { "kg",  {1, 0, 0, 0, 0, 0, 0} },  { "1/m", {0, -1, 0, 0, 0, 0, 0} },
+    };
+    for (size_t k = 0; k < sizeof named / sizeof named[0]; k++) {
+        Dim n; memcpy(n.e, named[k].e, sizeof n.e);
+        if (dim_eq(d, n)) { snprintf(buf, size, "[%s]", named[k].name); return buf; }
+    }
+    return dim_to_string(d, buf, size);
+}
+
+/* first governed-field identifier below n */
+static Node *find_field_ident(SemaCtx *ctx, Node *n) {
+    if (!n) return NULL;
+    if (n->kind == K_IDENT && n->sval) {
+        Symbol *s = sema_lookup(ctx, n->sval);
+        if (s && s->kind == SYM_FIELD) return n;
+    }
+    for (int k = 0; k < n->nkids; k++) {
+        Node *f = find_field_ident(ctx, n->kids[k]);
+        if (f) return f;
+    }
+    return NULL;
+}
+
+/* additive terms of a side: a + b - c, unary +/- */
+static void collect_terms(Node *n, Node ***out, int *cnt, int *cap) {
+    if (!n) return;
+    if (n->kind == K_BINOP && n->sval && n->sval[1] == 0 &&
+        (n->sval[0] == '+' || n->sval[0] == '-') && n->nkids == 2) {
+        collect_terms(n->kids[0], out, cnt, cap);
+        collect_terms(n->kids[1], out, cnt, cap);
+        return;
+    }
+    if (n->kind == K_UNOP && n->sval && n->sval[1] == 0 &&
+        (n->sval[0] == '+' || n->sval[0] == '-') && n->nkids == 1) {
+        collect_terms(n->kids[0], out, cnt, cap);
+        return;
+    }
+    if (*cnt == *cap) {
+        *cap = *cap ? 2 * *cap : 8;
+        *out = realloc(*out, (size_t)*cap * sizeof **out);
+        if (!*out) { fprintf(stderr, "out of memory\n"); exit(2); }
+    }
+    (*out)[(*cnt)++] = n;
+}
+
+/* Spec 6.5: in a dimensioned program, every term of the Hamiltonian side must
+ * have the dimension of the other side; a mismatch is reported once per term,
+ * naming the coefficient of the field. Returns 1 if an error was reported. */
+static int check_term_dims(SemaCtx *ctx, Node *ham, Type *want) {
+    Node **terms = NULL; int nt = 0, cap = 0, bad = 0;
+    collect_terms(ham, &terms, &nt, &cap);
+    for (int k = 0; k < nt; k++) {
+        Node *t = terms[k];
+        Type *tt = sema_check_expr(ctx, t);
+        if (!tt || type_is_error(tt)) { bad = 1; continue; }
+        if (tt->kind != TY_FIELD && tt->kind != TY_VALUE) continue;
+        if (dim_eq(tt->dim, want->dim)) continue;
+        Node *f = find_field_ident(ctx, t);
+        Type *ft = f ? sema_get_type(ctx, f) : NULL;
+        Dim fd = (ft && !type_is_error(ft)) ? ft->dim : dim_zero();
+        Dim have = dim_div(tt->dim, fd), exp = dim_div(want->dim, fd);
+        char b1[96], b2[96], b3[160];
+        const Node *coeff = t;
+        if (f && t->kind == K_BINOP && t->sval && !strcmp(t->sval, "*") && t->nkids == 2) {
+            if (t->kids[1] == f) coeff = t->kids[0];
+            else if (t->kids[0] == f) coeff = t->kids[1];
+        }
+        if (f && coeff != t) {
+            if (dim_is_zero(have))
+                sema_error(ctx, t, "dimensional mismatch in equation body -- the coefficient `%s' of %s is dimensionless, expected %s",
+                           expr_str(coeff, b3, sizeof b3), f->sval, dim_name(exp, b2, sizeof b2));
+            else
+                sema_error(ctx, t, "dimensional mismatch in equation body -- the coefficient `%s' of %s has dimension %s, expected %s",
+                           expr_str(coeff, b3, sizeof b3), f->sval, dim_name(have, b1, sizeof b1),
+                           dim_name(exp, b2, sizeof b2));
+        } else {
+            sema_error(ctx, t, "dimensional mismatch in equation body -- the term `%s' has dimension %s, expected %s",
+                       expr_str(t, b3, sizeof b3), dim_name(tt->dim, b1, sizeof b1),
+                       dim_name(want->dim, b2, sizeof b2));
+        }
+        bad = 1;
+    }
+    free(terms);
+    return bad;
+}
+
 /* entry points called from sema.c */
 
 void sema_check_equation(SemaCtx *ctx, Node *eq) {
     if (eq->nkids < 2) return;
     Node *lhs = eq->kids[0], *rhs = eq->kids[1];
     const char *cls = eq->sval;
+    int tise = cls && !strcmp(cls, "TISE");
+    Node *ham = tise ? lhs : rhs, *other = tise ? rhs : lhs;
+
+    /* the non-Hamiltonian side first, so the terms can be compared with it */
+    Type *ot = sema_check_expr(ctx, other);
+    if (ctx->dimensioned && ot && !type_is_error(ot) && check_term_dims(ctx, ham, ot))
+        return;
 
     Type *lt = sema_check_expr(ctx, lhs);
     Type *rt = sema_check_expr(ctx, rhs);
@@ -817,7 +977,8 @@ void sema_check_equation(SemaCtx *ctx, Node *eq) {
 
     SemTerm *terms = NULL; int nt = 0, cap = 0, nk = 0, np = 0, nn = 0;
     int errs_before = ctx->errors;
-    const char *gov = classify_equation(ctx, eq, 1, &terms, &nt, &cap, &nk, &np, &nn);
+    double hb = 0.0;
+    const char *gov = classify_equation(ctx, eq, 1, &terms, &nt, &cap, &nk, &np, &nn, &hb);
     if (gov && ctx->errors == errs_before) {
         if (!strcmp(cls, "TDSE")) {
             if (nk != 1) sema_error(ctx, eq, "TDSE needs exactly one kinetic term");
@@ -854,11 +1015,16 @@ void sema_record_fill_equation(SemaCtx *ctx, SemProgram *p) {
     if (!p->equation) return;
 
     SemTerm *terms = NULL; int nt = 0, cap = 0, nk, np, nn;
-    p->governed = classify_equation(ctx, p->equation, 0, &terms, &nt, &cap, &nk, &np, &nn);
+    double lhs_hbar = 0.0;
+    p->governed = classify_equation(ctx, p->equation, 0, &terms, &nt, &cap, &nk, &np, &nn, &lhs_hbar);
 
+    /* hbar of kinetic(m) (spec 2.1.8): the global variable hbar */
     Symbol *s = sema_lookup(ctx, "hbar");
     double v; Dim d;
-    p->hbar = (s && s->decl && s->decl->nkids >= 3 && sema_const_real(ctx, s->decl->kids[2], &v, &d)) ? v : 1.0;
+    p->hbar = (s && s->kind == SYM_VAR && s->decl && s->decl->nkids >= 3 &&
+               sema_const_real(ctx, s->decl->kids[2], &v, &d)) ? v : 1.0;
+    /* hbar of the time derivative i * hbar * ddt(psi) (TDSE / GPE) */
+    p->time_hbar = lhs_hbar > 0.0 ? lhs_hbar : p->hbar;
 
     p->n_terms = nt;
     if (nt > 0) {

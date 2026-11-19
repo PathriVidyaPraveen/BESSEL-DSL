@@ -17,7 +17,11 @@ ConstTable *const_table_build(SemaCtx *ctx, const SemProgram *p) {
     if(!tbl) return NULL;
 
    
-    if(p && p->hbar != 0.0) {
+    if(p && p->has_time && p->time_hbar > 0.0) {
+        tbl->hbar = p->time_hbar;    /* hbar of i * hbar * ddt(psi) */
+        tbl->has_hbar = 1;
+    }
+    else if(p && p->hbar != 0.0) {
         tbl->hbar = p->hbar;
         tbl->has_hbar = 1;
     }

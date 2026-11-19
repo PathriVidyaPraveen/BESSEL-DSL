@@ -1,12 +1,12 @@
 #!/bin/sh
 # usage: BIN=./bessel sh tests/run_p3.sh
-BIN=${BIN:-./bessel}
+BIN=${BIN:-./build/bessel}
 fail=0
 ok()  { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
 # Natural-unit program: no errors, natural mode, expression types on nodes
-out=$($BIN --no-program-checks tests/p3_valid.bessel 2>&1); rc=$?
+out=$("$BIN" --no-program-checks tests/p3_valid.bessel 2>&1); rc=$?
 good=1
 [ $rc -eq 0 ] || good=0
 echo "$out" | grep -qF 'units: natural' || good=0
@@ -23,7 +23,7 @@ done
 [ $good -eq 1 ] && ok valid || bad valid
 
 # Natural errors: 16 errors, one per bad line
-out=$($BIN --no-program-checks tests/p3_errors.bessel 2>&1); rc=$?
+out=$("$BIN" --no-program-checks tests/p3_errors.bessel 2>&1); rc=$?
 n=$(echo "$out" | grep -c 'error:')
 d=$(echo "$out" | grep -c 'division by zero')
 m=$(echo "$out" | grep -c 'only defined for int')

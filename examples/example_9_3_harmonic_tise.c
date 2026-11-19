@@ -114,6 +114,7 @@ int main(void) {
     double *beta = (double *)calloc(m_lanczos + 1, sizeof(double));
     double *w = (double *)malloc(K * sizeof(double));
 
+    int m = m_lanczos; /* Lanczos steps actually taken (fewer on an early breakdown) */
     for (int k = 0; k < m_lanczos; k++) {
        
         for (long j = 0; j < K; j++) {
@@ -141,7 +142,7 @@ int main(void) {
         for (long j = 0; j < K; j++) b_val += w[j] * w[j];
         b_val = sqrt(b_val);
         beta[k] = b_val;
-        if (b_val < 1e-12 || k == m_lanczos - 1) break;
+        if (b_val < 1e-12 || k == m_lanczos - 1) { m = k + 1; break; }
         for (long j = 0; j < K; j++) V_mat[k + 1][j] = w[j] / b_val;
     }
 
@@ -150,19 +151,19 @@ int main(void) {
     double *e_sub = (double *)malloc(m_lanczos * sizeof(double));
     double *z_evec = (double *)calloc(m_lanczos * m_lanczos, sizeof(double));
 
-    for (int i = 0; i < m_lanczos; i++) {
+    for (int i = 0; i < m; i++) {
         d_diag[i] = alpha[i];
         e_sub[i] = (i == 0) ? 0.0 : beta[i - 1];  
-        z_evec[i * m_lanczos + i] = 1.0;
+        z_evec[i * m + i] = 1.0;
     }
 
-    tql2(m_lanczos, d_diag, e_sub, z_evec);
+    tql2(m, d_diag, e_sub, z_evec);
 
     
     int min_idx = 0;
     double min_energy = d_diag[0];
 
-    for (int i = 1; i < m_lanczos; i++) {
+    for (int i = 1; i < m; i++) {
         if (d_diag[i] < min_energy) {
             min_energy = d_diag[i];
             min_idx = i;
@@ -172,8 +173,8 @@ int main(void) {
    
     double *psi = (double *)calloc(N, sizeof(double));
     for (long j = 0; j<K; j++) {
-        for (int i = 0; i < m_lanczos; i++) {
-            psi[j + 1] += z_evec[i*m_lanczos+min_idx] * V_mat[i][j];
+        for (int i = 0; i < m; i++) {
+            psi[j + 1] += z_evec[i*m+min_idx] * V_mat[i][j];
         }
     }
 

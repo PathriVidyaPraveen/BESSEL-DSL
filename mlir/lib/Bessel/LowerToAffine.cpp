@@ -473,7 +473,10 @@ Value AffineEmitter::integrate(Value mem, FieldType ty, double cellVolume) {
       b, loc, shape, (int)shape.size() - 1, ivs, E.zero(),
       [&](OpBuilder &nb, Location nl, ArrayRef<Value> pivs, Value acc) {
         Elem En(nb, nl, et);
-        return En.add(acc, loadAt(nb, nl, mem, pivs, shape, -1, 0, false, 0));
+        // a multi-component field integrates to the sum over its components
+        for (int64_t c = 0; c < ty.getArity(); ++c)
+          acc = En.add(acc, loadAt(nb, nl, mem, pivs, shape, -1, 0, false, c));
+        return acc;
       });
   return E.mul(sum, E.cst(cellVolume, 0.0));
 }
@@ -916,18 +919,53 @@ LogicalResult lowerOutput(OutputOp op, llvm::DenseMap<Value, Value> &fm) {
     return success();
   }
   if (auto ft = llvm::dyn_cast<FieldType>(t)) {
-    if (!ft.getElementType().isF64() || ft.getArity() != 1)
-      return fail(loc, "a field observable must be real with one component "
-                       "(one value per grid point); the runtime cannot write "
-                       "complex or multi-component fields");
+    Type et = ft.getElementType();
+    if (!isSupportedElem(et))
+      return fail(loc, "a field observable must have f64 or complex<f64> elements");
     Value mem = lookupField(op, v, fm);
     if (!mem)
       return failure();
-    Value un = b.create<memref::CastOp>(loc, unrankedF64, mem).getResult();
-    SmallVector<Type> ins = {unrankedI8, unrankedF64};
-    auto fn = getOrInsertFunc(module, "bessel_write_field_mr",
+    bool cplx = llvm::isa<ComplexType>(et);
+    int64_t k = ft.getArity();
+    if (!cplx && k == 1) {
+      Value un = b.create<memref::CastOp>(loc, unrankedF64, mem).getResult();
+      SmallVector<Type> ins = {unrankedI8, unrankedF64};
+      auto fn = getOrInsertFunc(module, "bessel_write_field_mr",
+                                b.getFunctionType(ins, TypeRange{}));
+      b.create<func::CallOp>(loc, fn, ValueRange{name, un});
+      return success();
+    }
+    // Complex and / or multi-component field: copy it into a real buffer
+    // with k * (1 or 2) values per grid point (re, im of each component)
+    // and let the runtime format one entry per grid point.
+    ArrayRef<int64_t> shape = ft.getShape();
+    int64_t w = cplx ? 2 : 1;
+    FieldType bty = FieldType::get(ctx, f64, k * w, shape);
+    Value buf = b.create<memref::AllocOp>(loc, fieldToMemRef(bty)).getResult();
+    SmallVector<int64_t> lb(shape.size(), 0);
+    forEachPoint(b, loc, lb, shape,
+                 [&](OpBuilder &nb, Location nl, ArrayRef<Value> ivs) {
+                   for (int64_t c = 0; c < k; ++c) {
+                     Value x = loadAt(nb, nl, mem, ivs, shape, -1, 0, false, c);
+                     if (cplx) {
+                       storeAt(nb, nl, nb.create<complex::ReOp>(nl, f64, x).getResult(),
+                               buf, ivs, shape, 2 * c);
+                       storeAt(nb, nl, nb.create<complex::ImOp>(nl, f64, x).getResult(),
+                               buf, ivs, shape, 2 * c + 1);
+                     } else {
+                       storeAt(nb, nl, x, buf, ivs, shape, c);
+                     }
+                   }
+                 });
+    Value un = b.create<memref::CastOp>(loc, unrankedF64, buf).getResult();
+    Type i64 = b.getI64Type();
+    SmallVector<Type> ins = {unrankedI8, unrankedF64, i64, i64};
+    auto fn = getOrInsertFunc(module, "bessel_write_field_ext_mr",
                               b.getFunctionType(ins, TypeRange{}));
-    b.create<func::CallOp>(loc, fn, ValueRange{name, un});
+    Value kv = b.create<arith::ConstantOp>(loc, b.getI64IntegerAttr(k)).getResult();
+    Value cv = b.create<arith::ConstantOp>(loc, b.getI64IntegerAttr(cplx ? 1 : 0)).getResult();
+    b.create<func::CallOp>(loc, fn, ValueRange{name, un, kv, cv});
+    b.create<memref::DeallocOp>(loc, buf);
     return success();
   }
   (void)ctx;

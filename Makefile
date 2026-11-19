@@ -71,6 +71,8 @@ test-p4: $(BUILD)/bessel
 
 test-p6: $(BUILD)/bessel
 	BIN=$(BUILD)/bessel sh tests/run_p6.sh
+	$(CC) $(CFLAGS) -o $(BUILD)/test_sema_eq tests/test_sema_eq.c 	    $(addprefix $(BUILD)/, ast.o ast_expr.o sema.o sema_scope.o sema_stubs.o sema_types.o sema_expr.o sema_stmt.o sema_eq.o sema_physics.o) -lm
+	$(BUILD)/test_sema_eq
 
 .PHONY: test-p6
 
@@ -82,7 +84,7 @@ test-p1: $(BUILD)/bessel
 # Person 5: TDSE / GPE code generation, end to end against the reference
 # programs (needs the MLIR build in mlir/build and LLVM_ROOT set).
 test-p5:
-	sh tests/run_p5.sh
+	LLVM_ROOT=$(LLVM_ROOT) sh tests/run_p5.sh
 
 .PHONY: test-p5
 
@@ -95,9 +97,15 @@ mlir:
 	cmake --build mlir/build -j2
 
 test-e2e:
-	sh tests/run_e2e.sh
+	LLVM_ROOT=$(LLVM_ROOT) sh tests/run_e2e.sh
 
 test-opt:
 	LLVM_ROOT=$(LLVM_ROOT) sh tests/run_opt_check.sh
 
 .PHONY: mlir test-e2e test-opt
+# Spec conformance regression tests (front end; the back-end part runs when
+# mlir/build/bin/bessel exists, or set DRIVER=...).
+test-spec: $(BUILD)/bessel
+	BIN=$(BUILD)/bessel sh tests/run_spec.sh
+
+.PHONY: test-spec

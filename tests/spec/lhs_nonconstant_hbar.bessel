@@ -1,0 +1,12 @@
+domain x = [0, 10] step 0.1;
+real mass = 1.0;
+real h;
+field psi : complex;
+initial psi(x) = exp(-(x - 5.0)^2);
+equation TDSE {
+    i * h * ddt(psi) = -(1.0 / (2 * mass)) * laplacian(psi);
+}
+boundary psi { periodic; }
+evolve psi { from 0.0; to 0.1; step 0.01; }
+observable total_probability = integrate(abs(psi)^2);
+
