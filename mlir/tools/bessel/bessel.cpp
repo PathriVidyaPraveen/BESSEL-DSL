@@ -31,6 +31,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/OwningOpRef.h"
 #include "mlir/IR/Verifier.h"
@@ -309,6 +310,38 @@ int run(const Args &a) {
   registerLLVMDialectTranslation(registry);
   MLIRContext context(registry);
   context.loadAllAvailableDialects();
+
+  // Without a handler MLIR prints errors only, so the --opt-report remarks of
+  // the optimization passes were lost. Print errors and warnings always and
+  // remarks when --opt-report is given.
+  context.printOpOnDiagnostic(false); // no IR dump attached to every remark
+  auto where = [](Location l) {
+    std::string s;
+    if (!llvm::isa<UnknownLoc>(l)) {
+      llvm::raw_string_ostream os(s);
+      os << l << ": ";
+    } else {
+      s = "bessel: ";
+    }
+    return s;
+  };
+  ScopedDiagnosticHandler diagHandler(&context, [&](Diagnostic &d) {
+    const char *sev = "error";
+    switch (d.getSeverity()) {
+    case DiagnosticSeverity::Remark:
+      if (!a.opt.report)
+        return success();
+      sev = "remark";
+      break;
+    case DiagnosticSeverity::Warning: sev = "warning"; break;
+    case DiagnosticSeverity::Note: sev = "note"; break;
+    default: break;
+    }
+    llvm::errs() << where(d.getLocation()) << sev << ": " << d << "\n";
+    for (Diagnostic &n : d.getNotes())
+      llvm::errs() << where(n.getLocation()) << "note: " << n << "\n";
+    return success();
+  });
 
   // ---- front end ----
   OwningOpRef<ModuleOp> mod;
